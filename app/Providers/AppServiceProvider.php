@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Listeners\TracerTachePlanifiee;
+use Illuminate\Console\Events\ScheduledBackgroundTaskFinished;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Events\ScheduledTaskFinished;
 use Illuminate\Support\Facades\Event;
@@ -73,6 +74,10 @@ class AppServiceProvider extends ServiceProvider
         // tourne plus ne produit aucun signal.
         Event::listen(ScheduledTaskFinished::class, [TracerTachePlanifiee::class, 'finie']);
         Event::listen(ScheduledTaskFailed::class, [TracerTachePlanifiee::class, 'echouee']);
+        // Fin réelle des tâches lancées en arrière-plan. Sans cette ligne, leur
+        // trace est écrite dès le lancement et une tâche tuée en cours de route
+        // passe pour un succès (cf. TracerTachePlanifiee::finie).
+        Event::listen(ScheduledBackgroundTaskFinished::class, [TracerTachePlanifiee::class, 'finieEnFond']);
 
         $this->configurerRateLimiters();
     }

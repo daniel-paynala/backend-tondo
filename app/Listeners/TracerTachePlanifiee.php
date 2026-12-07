@@ -3,6 +3,7 @@
 namespace App\Listeners;
 
 use App\Support\Registre;
+use Illuminate\Console\Events\ScheduledBackgroundTaskFinished;
 use Illuminate\Console\Events\ScheduledTaskFailed;
 use Illuminate\Console\Events\ScheduledTaskFinished;
 use Illuminate\Support\Facades\DB;
@@ -33,7 +34,46 @@ class TracerTachePlanifiee
 
     public function finie(ScheduledTaskFinished $evenement): void
     {
+        // ⚠️ Pour une tâche lancée en runInBackground(), cet évènement est émis
+        // dès le LANCEMENT, pas à la fin : `Event::run()` démarre le processus
+        // enfant et rend la main aussitôt. Le `runtime` mesuré ne vaut alors que
+        // le temps de démarrage (une centaine de millisecondes), et une tâche
+        // tuée en cours de route laisserait quand même une trace « succes ».
+        //
+        // C'est exactement ce qui a masqué la panne du 2026-12-06 : le résumé
+        // quotidien avait une trace « succes » à 19:01:01 alors que son
+        // processus avait été tué quatre secondes plus tard sans rien produire.
+        //
+        // On laisse donc ces tâches à `finieEnFond()`, qui écoute leur vraie fin.
+        if ($evenement->task->runInBackground ?? false) {
+            return;
+        }
+
         $this->tracer($evenement->task->command ?? '', 'succes', (int) round($evenement->runtime * 1000));
+    }
+
+    /**
+     * Fin RÉELLE d'une tâche lancée en arrière-plan.
+     *
+     * Émis par `artisan schedule:finish`, enchaîné derrière la commande dans le
+     * même sous-shell. Si l'enfant est tué avant d'y arriver, cet évènement n'a
+     * pas lieu : aucune trace n'est écrite, l'horodatage vieillit, et la sonde
+     * de santé finit par le signaler. C'est le comportement voulu — une tâche
+     * tronquée doit devenir visible, pas passer pour un succès.
+     *
+     * La durée n'est pas transmise par l'évènement (le processus parent est
+     * parti depuis longtemps) : on l'enregistre à null plutôt que d'inventer.
+     */
+    public function finieEnFond(ScheduledBackgroundTaskFinished $evenement): void
+    {
+        $code = (int) ($evenement->task->exitCode ?? 0);
+
+        $this->tracer(
+            $evenement->task->command ?? '',
+            $code === 0 ? 'succes' : 'echec',
+            null,
+            $code === 0 ? null : "code de sortie {$code}",
+        );
     }
 
     public function echouee(ScheduledTaskFailed $evenement): void
