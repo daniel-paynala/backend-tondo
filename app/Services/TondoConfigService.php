@@ -58,7 +58,9 @@ class TondoConfigService
             'franchise_retrait'     => (int) ($c['franchise_retrait'] ?? 0),
             'tranches'           => $c['tranches'] ?? [],
             // Aucune durée maximale tant qu'aucune n'est réglée en base.
-            'duree_max_cagnotte_jours' => null,
+            // Six mois, et non `null` : depuis le 2026-12-07 l'absence de
+            // configuration ne vaut plus « aucune limite ».
+            'duree_max_cagnotte_jours' => 180,
             // Dispositif de modification encadrée : ÉTEINT quand aucune ligne
             // de configuration n'existe. Un projet sans config ne doit pas
             // hériter d'un pouvoir de modification que personne ne lui a donné.

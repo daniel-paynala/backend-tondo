@@ -157,9 +157,16 @@ class PlafondsController extends Controller
             //
             // Plancher à 7 jours : en deçà, les cinq rappels n'ont pas le
             // temps de se dérouler et l'organisateur verrait sa cagnotte
-            // fermer presque sans préavis. Plafond à dix ans, qui n'est pas
-            // une limite mais un garde-fou contre la faute de frappe.
-            'duree_max_cagnotte_jours' => ['sometimes', 'nullable', 'integer', 'min:7', 'max:3650'],
+            // fermer presque sans préavis.
+            // Plus `nullable`, et plafond à 180 depuis le 2026-12-07.
+            //
+            // Ce n'était pas une limite mais un garde-fou contre la faute de
+            // frappe : dix ans. On a écrit à Airtel que les six mois sont
+            // OBLIGATOIRES, et un réglage qu'on peut vider ou porter à dix ans
+            // n'est pas une obligation. La base porte les mêmes bornes
+            // (contrainte `duree_max_bornes`, fichier 051) : la validation est
+            // là pour rendre un message lisible, pas pour être le seul rempart.
+            'duree_max_cagnotte_jours' => ['sometimes', 'integer', 'min:7', 'max:180'],
         ]);
 
         $champs  = ['updated_at' => now()];
@@ -191,12 +198,11 @@ class PlafondsController extends Controller
             $champs['franchise_retrait'] = (int) $data['franchise_retrait'];
         }
         // `array_key_exists` et non `??` : la clé absente veut dire « ne touche
-        // pas », la clé à null veut dire « retire la limite ». Les confondre
-        // rendrait la suppression du réglage impossible.
+        // pas ». La branche « null = retire la limite » a disparu le
+        // 2026-12-07 — la limite ne se retire plus, elle se règle entre 7 et
+        // 180 jours. La validation ci-dessus refuse déjà null.
         if (array_key_exists('duree_max_cagnotte_jours', $data)) {
-            $champs['duree_max_cagnotte_jours'] = $data['duree_max_cagnotte_jours'] !== null
-                ? (int) $data['duree_max_cagnotte_jours']
-                : null;
+            $champs['duree_max_cagnotte_jours'] = (int) $data['duree_max_cagnotte_jours'];
         }
 
         if (array_key_exists('max_cagnottes_actives', $data)) {

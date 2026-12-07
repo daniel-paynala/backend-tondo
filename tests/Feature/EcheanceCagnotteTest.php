@@ -218,10 +218,24 @@ class EcheanceCagnotteTest extends TestCase
 
     public function test_le_bot_annonce_la_validite_d_une_cagnotte(): void
     {
-        $ligne = $this->service(365)->ligneValidite($this->cagnotte('2026-10-19'), 'p');
+        // Réglé à six mois, le plafond depuis le 2026-12-07. Un essai à un an
+        // ne décrirait plus rien : le service ramènerait la valeur à 180.
+        $ligne = $this->service(180)->ligneValidite($this->cagnotte('2026-10-19'), 'p');
 
-        $this->assertStringContainsString('Valable 1 an', $ligne);
+        $this->assertStringContainsString('Valable 6 mois', $ligne);
         $this->assertStringContainsString('transférés sur le numéro de retrait', $ligne);
+    }
+
+    public function test_un_reglage_au_dela_de_six_mois_est_ramene_au_plafond(): void
+    {
+        // Le plafond ne vit pas qu'en base : une valeur arrivée par un chemin
+        // oublié — écriture SQL directe, migration mal rejouée — serait suivie
+        // telle quelle si le service lui faisait confiance. Il la borne.
+        $this->assertSame(180, $this->service(3650)->dureeMax('p'));
+        $this->assertStringContainsString(
+            'Valable 6 mois',
+            $this->service(3650)->ligneValidite($this->cagnotte('2026-10-19'), 'p'),
+        );
     }
 
     public function test_le_bot_ne_promet_rien_a_une_tontine(): void
@@ -233,9 +247,37 @@ class EcheanceCagnotteTest extends TestCase
         ));
     }
 
-    public function test_sans_reglage_le_bot_se_tait(): void
+    public function test_sans_reglage_la_duree_vaut_six_mois(): void
     {
-        $this->assertSame('', $this->service(null)->ligneValidite($this->cagnotte('2026-10-19'), 'p'));
+        // Remplace `test_sans_reglage_le_bot_se_tait` (2026-12-07). Le bot se
+        // taisait parce qu'une colonne vide valait « aucune limite » — et
+        // c'est précisément ce que la conformité Airtel interdit : un réglage
+        // qu'on peut vider n'est pas une obligation. L'absence de réglage vaut
+        // désormais six mois, et le bot l'annonce.
+        $this->assertSame(180, $this->service(null)->dureeMax('p'));
+        $this->assertStringContainsString(
+            'Valable 6 mois',
+            $this->service(null)->ligneValidite($this->cagnotte('2026-10-19'), 'p'),
+        );
+    }
+
+    public function test_un_reglage_a_zero_ne_supprime_pas_la_limite(): void
+    {
+        // Zéro est falsy en PHP : avant le 2026-12-07 il valait « pas de
+        // limite », au même titre que null. Ce n'était pas une durée courte,
+        // c'était la suppression de la protection par une valeur que l'API
+        // refuse mais qu'une écriture SQL laissait passer.
+        $this->assertSame(180, $this->service(0)->dureeMax('p'));
+    }
+
+    public function test_une_tontine_reste_hors_du_dispositif(): void
+    {
+        // Rappelé ici parce que le plafond pourrait faire croire le contraire :
+        // la durée de vie ne s'applique qu'aux cagnottes ouvertes. Question
+        // encore ouverte vis-à-vis d'Airtel, non tranchée par ce chantier.
+        $this->assertSame('', $this->service(180)->ligneValidite(
+            $this->cagnotte('2026-10-19', type: 'tontine_periodique'), 'p',
+        ));
     }
 
     public function test_les_paliers_tombent_sur_le_jour_exact(): void

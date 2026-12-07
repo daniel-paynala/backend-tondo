@@ -19,7 +19,11 @@ use Tests\TestCase;
 class RappelsEcheanceTest extends TestCase
 {
     /** La durée réglée pour ces cas : une année pleine. */
-    private const DUREE = 365;
+    // 180 et non 365 depuis le 2026-12-07 : la durée est désormais plafonnée à
+    // six mois, et un essai réglé à un an ne décrirait plus rien de réel — le
+    // service ramènerait la valeur à 180 et les paliers tomberaient ailleurs
+    // que là où la fixture les attend.
+    private const DUREE = 180;
 
     private string $projet;
     private array  $pushEnvoyes = [];
@@ -279,7 +283,7 @@ class RappelsEcheanceTest extends TestCase
 
     public function test_le_reglage_pose_l_echeance_sur_une_cagnotte_qui_n_en_a_pas(): void
     {
-        $this->reglage(365);
+        $this->reglage(self::DUREE);
 
         $userId = (string) Str::uuid();
         DB::table('users')->insert(['id' => $userId]);
@@ -294,7 +298,7 @@ class RappelsEcheanceTest extends TestCase
 
         $pose = DB::table('tondo_cagnottes')->where('id', $id)->value('date_echeance');
         $this->assertSame(
-            now()->timezone('Africa/Libreville')->subDays(10)->startOfDay()->addDays(365)->toDateString(),
+            now()->timezone('Africa/Libreville')->subDays(10)->startOfDay()->addDays(self::DUREE)->toDateString(),
             $pose,
         );
     }
