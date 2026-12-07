@@ -38,6 +38,38 @@ class ClotureEcheanceTest extends TestCase
             $t->bigInteger('montant_collecte')->default(0);
             $t->date('date_echeance')->nullable();
         });
+
+        // La requête du cron consulte désormais les modifications en attente
+        // pour savoir si elle doit passer son tour. Sans cette table, les tests
+        // échouent sur « no such table » — et c'est heureux : une fixture
+        // silencieusement incomplète aurait rendu la nouvelle clause invisible
+        // au vert, exactement le piège des tolérances SQLite.
+        //
+        // Réduite à ce que la requête lit réellement. Une fixture qui invente
+        // des colonnes ment autant qu'une fixture qui en oublie.
+        Schema::create('tondo_cagnotte_modifications', function ($t) {
+            $t->string('id')->primary();
+            $t->string('project_id');
+            $t->string('cagnotte_id');
+            $t->string('champ');
+            $t->string('statut');
+        });
+    }
+
+    /**
+     * Pose une demande de modification sur une collecte.
+     *
+     * @param  string $statut  'en_attente' suspend ; 'appliquee' et 'annulee' non.
+     */
+    private function modification(string $cagnotteId, string $statut = 'en_attente'): void
+    {
+        DB::table('tondo_cagnotte_modifications')->insert([
+            'id'          => (string) Str::uuid(),
+            'project_id'  => (string) Str::uuid(),
+            'cagnotte_id' => $cagnotteId,
+            'champ'       => 'numero_retrait',
+            'statut'      => $statut,
+        ]);
     }
 
     private function cagnotte(array $attributs = []): string
@@ -121,5 +153,61 @@ class ClotureEcheanceTest extends TestCase
         ]);
 
         $this->assertNotContains($id, $this->retenues());
+    }
+
+    // ── Suspension pendant une modification de paramètre ─────────────────────
+    //
+    // Décision de Daniel (2026-12-07) : tant qu'un changement de numéro de
+    // retrait attend son délai, le retrait automatique est suspendu. Verser
+    // pendant que l'organisateur peut encore annuler créerait un mouvement
+    // irréversible au pire moment.
+
+    public function test_une_modification_en_attente_suspend_le_retrait_auto(): void
+    {
+        $id = $this->cagnotte();
+
+        // Sans demande, la collecte est bien retenue : c'est ce qui rend le
+        // reste du test concluant. Sans cette ligne, un `assertNotContains`
+        // passerait même si la collecte n'était jamais éligible.
+        $this->assertContains($id, $this->retenues());
+
+        $this->modification($id);
+
+        $this->assertNotContains($id, $this->retenues());
+    }
+
+    public function test_la_suspension_vaut_aussi_a_l_echeance(): void
+    {
+        // La branche échéance « ferme dans tous les cas » — mais une clôture
+        // déplace de l'argent, elle est donc concernée au même titre. La
+        // collecte se fermera au passage suivant.
+        $id = $this->cagnotte([
+            'reversement_auto' => false,
+            'date_echeance'    => $this->aujourdhui,
+        ]);
+
+        $this->assertContains($id, $this->retenues());
+
+        $this->modification($id);
+
+        $this->assertNotContains($id, $this->retenues());
+    }
+
+    public function test_une_modification_resolue_ne_suspend_plus(): void
+    {
+        // Le pendant indispensable : si `appliquee` et `annulee` suspendaient
+        // aussi, la première modification de la vie d'une collecte gèlerait son
+        // retrait automatique pour toujours. La suspension doit durer le délai,
+        // pas davantage.
+        foreach (['appliquee', 'annulee'] as $statut) {
+            $id = $this->cagnotte();
+            $this->modification($id, $statut);
+
+            $this->assertContains(
+                $id,
+                $this->retenues(),
+                "Une modification « {$statut} » ne doit plus suspendre le retrait automatique.",
+            );
+        }
     }
 }

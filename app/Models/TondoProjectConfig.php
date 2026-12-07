@@ -83,6 +83,11 @@ class TondoProjectConfig extends Model
         'franchise_retrait'            => 'integer',
         'sorties_bloquees'             => 'array',
         'cotisations_bloquees'         => 'array',
+        // Drapeau du dispositif de modification encadrée. Casté explicitement :
+        // Postgres rend un booléen, SQLite (suite de tests) rend 0/1, et
+        // « 0 » est vrai en PHP si on ne le dit pas.
+        'modification_cagnotte_controlee'    => 'boolean',
+        'modification_cagnotte_delai_heures' => 'integer',
         'tranches'           => 'array',   // Tranches de frais opérateur (JSON array).
         'prefixes'           => 'array',   // Préfixes locaux valides (JSON array).
         'actif'              => 'boolean',
@@ -119,6 +124,17 @@ class TondoProjectConfig extends Model
             // une valeur à part entière : aucune limite. La convertir en 0
             // fermerait tout le parc le soir même.
             'duree_max_cagnotte_jours' => $this->duree_max_cagnotte_jours ?? null,
+            // Modification encadrée des paramètres de cagnotte (OTP + délai +
+            // retrait auto suspendu). NULL vaut « éteint » : tant que personne
+            // n'a basculé le réglage, le numéro de retrait reste immuable comme
+            // avant. Voir ModificationCagnotte.
+            'modification_cagnotte_controlee' => (bool) ($this->modification_cagnotte_controlee ?? false),
+            // Heures entre la demande validée par OTP et son effet. NULL = le
+            // défaut du code (48), pas zéro : un délai nul supprimerait la
+            // protection sans que le drapeau le dise.
+            'modification_cagnotte_delai_heures' => $this->modification_cagnotte_delai_heures !== null
+                ? (int) $this->modification_cagnotte_delai_heures
+                : null,
             'plafond_par_envoi'  => $this->plafond_par_envoi,
             'plafond_journalier' => $this->plafond_journalier,
             'plafond_cagnotte_particulier' => (int) ($this->plafond_cagnotte_particulier ?? 2500000),

@@ -7,6 +7,7 @@ use App\Console\Commands\ResumeQuotidienCommand;
 use App\Console\Commands\TontineRappelsCommand;
 use App\Console\Commands\TraiterRetraitsTontines;
 use App\Console\Commands\AgregerEvenementsCommand;
+use App\Console\Commands\AppliquerModificationsCommand;
 use App\Console\Commands\TraiterReversementsAutoCagnottes;
 use App\Console\Commands\VerifierPaiementsEnAttenteCommand;
 use App\Console\Commands\ReconcilierPayinsCommand;
@@ -55,6 +56,23 @@ Schedule::command(TraiterRetraitsTontines::class)
  * Modes : date atteinte, montant cible atteint, fréquence libre (N mois),
  * ou reversement systématique quotidien (solde > 0, sans échéance configurée).
  */
+// ─────────────────────────────────────────────────────────────────────────────
+// Modifications de paramètres échues — toutes les 15 minutes
+//
+// Applique les demandes dont le délai de 48 h est écoulé. Sans ce passage, une
+// demande validée par OTP resterait en attente pour toujours — et avec elle la
+// SUSPENSION du retrait automatique de sa collecte, qui doit durer le délai et
+// pas davantage.
+//
+// Quinze minutes, et non une fois par jour : la granularité garantit qu'une
+// demande échue est appliquée AVANT le reversement de 18 h ci-dessous, sans
+// qu'on ait à écrire un cas particulier pour l'ordre des deux tâches.
+// No-op instantané quand rien n'est échu.
+// ─────────────────────────────────────────────────────────────────────────────
+Schedule::command(AppliquerModificationsCommand::class)
+    ->everyFifteenMinutes()
+    ->withoutOverlapping();
+
 Schedule::command(TraiterReversementsAutoCagnottes::class)
     ->dailyAt('18:00')
     ->timezone('Africa/Libreville')

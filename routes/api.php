@@ -26,6 +26,7 @@ use App\Http\Controllers\Api\Mobile\ConfigController as MobileConfigController;
 use App\Http\Controllers\Api\Mobile\CotisationsController as MobileCotisationsController;
 use App\Http\Controllers\Api\Mobile\MarchandsController as MobileMarchandsController;
 use App\Http\Controllers\Api\Mobile\ReversementsController as MobileReversementsController;
+use App\Http\Controllers\Api\Mobile\ModificationsCagnotteController as MobileModificationsCagnotteController;
 use App\Http\Controllers\Api\Mobile\ProfilController as MobileProfilController;
 use App\Http\Controllers\Api\Mobile\AssociationController as MobileAssociationController;
 use App\Http\Controllers\Api\Mobile\DeviceTokensController as MobileDeviceTokensController;
@@ -355,6 +356,18 @@ Route::prefix('mobile')->group(function () {
         Route::post('/cagnottes/{reference}/demarrer',              [MobileCagnottesController::class, 'demarrer']);
         Route::post('/cagnottes/{reference}/rappel',               [MobileCagnottesController::class, 'rappel']);
         Route::patch('/cagnottes/{reference}/reversement-auto',    [MobileCagnottesController::class, 'patchReversementAuto']);
+
+        // ── Modification encadrée d'un paramètre de collecte ─────────────────
+        //
+        // Amendement à RÈGLE 3 (Daniel, 2026-12-07) : le numéro de retrait se
+        // change, mais sous OTP de l'organisateur et après un délai pendant
+        // lequel le retrait AUTOMATIQUE de la collecte est suspendu.
+        //
+        // Routes inertes tant que `modification_cagnotte_controlee` est éteint :
+        // le POST répond 403 et le GET annonce `modification_possible: false`.
+        Route::get('/cagnottes/{reference}/modifications',  [MobileModificationsCagnotteController::class, 'index']);
+        Route::post('/cagnottes/{reference}/modifications', [MobileModificationsCagnotteController::class, 'store']);
+        Route::delete('/modifications/{id}',                [MobileModificationsCagnotteController::class, 'destroy']);
         Route::post('/cagnottes/{reference}/rejoindre',            [MobileCagnottesController::class, 'rejoindre']);
         Route::post('/cagnottes/{reference}/participants',          [MobileCagnottesController::class, 'storeParticipant']);
         Route::post('/cagnottes/{reference}/participants/ordre',    [MobileCagnottesController::class, 'ordonnerParticipants']);
