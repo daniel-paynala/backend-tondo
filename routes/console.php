@@ -3,6 +3,7 @@
 use App\Console\Commands\CleanReceiptsCommand;
 use App\Console\Commands\RapportActiviteCommand;
 use App\Console\Commands\SanteCommand;
+use App\Console\Commands\SurveillerFluxCommand;
 use App\Console\Commands\ResumeQuotidienCommand;
 use App\Console\Commands\TontineRappelsCommand;
 use App\Console\Commands\TraiterRetraitsTontines;
@@ -209,6 +210,22 @@ Schedule::command('queue:work', [
 // ─────────────────────────────────────────────────────────────────────────────
 Schedule::command(ReconcilierCaisseCommand::class)
     ->dailyAt('06:40')
+    ->timezone('Africa/Libreville')
+    ->withoutOverlapping()
+    ->runInBackground();
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Surveillance des flux — chaque jour à 07h10
+//
+// Après le rapport d'activité (07:05) : on prend connaissance des chiffres du
+// jour avant d'être interpellé sur une de ses lignes.
+//
+// STRICTEMENT en lecture : aucune écriture en base, rien n'est bloqué ni
+// suspendu. Elle signale des motifs à examiner, jamais des preuves — chacun a
+// une explication honnête au moins aussi probable que l'autre.
+// ─────────────────────────────────────────────────────────────────────────────
+Schedule::command(SurveillerFluxCommand::class, ['--alerter'])
+    ->dailyAt('07:10')
     ->timezone('Africa/Libreville')
     ->withoutOverlapping()
     ->runInBackground();
