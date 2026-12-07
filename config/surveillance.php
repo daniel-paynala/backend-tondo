@@ -168,6 +168,15 @@ return [
         'nombre'    => (int) env('SURVEILLANCE_ECHECS_NOMBRE', 5),
     ],
 
+    // Faut-il écrire aux administrateurs quand il n'y a QUE des motifs
+    // faibles ? Non par défaut. Versements rapprochés, collecte éclair et
+    // échecs de reversement sont fréquents et bénins : en faire une alerte
+    // quotidienne n'apprendrait aux admins qu'à archiver le message sans
+    // l'ouvrir, et le jour où un motif sérieux tombe, il se perdrait dans le
+    // bruit. Ils restent visibles dans la sortie de la commande, et le
+    // courriel les liste quand il part pour un motif sérieux.
+    'alerter_si_faible' => (bool) env('SURVEILLANCE_ALERTER_SI_FAIBLE', false),
+
     // Fenêtre balayée par défaut, en jours. Un jour pour le passage planifié ;
     // `--jours=` permet de remonter plus loin à la main, pour un contrôle
     // rétrospectif ou une demande d'Airtel portant sur une période donnée.
