@@ -464,6 +464,26 @@ class SurveillerFluxTest extends TestCase
             ->assertExitCode(0);
     }
 
+    public function test_une_fenetre_de_balayage_large_n_elargit_pas_la_notion_de_chaine(): void
+    {
+        // RÉGRESSION. La première version comptait simplement les
+        // reversements rapportés par la requête. Sur les données réelles de
+        // la recette, avec --jours=400, elle a annoncé « 3 reversements en
+        // 24 h, étalés sur 139 172 min » — quatre-vingt-seize jours. La borne
+        // de balayage avait avalé la fenêtre du motif, et à peu près toute
+        // collecte un peu active aurait fini par être signalée.
+        //
+        // Trois reversements espacés de plusieurs semaines ne sont PAS une
+        // chaîne, quelle que soit la largeur du balayage demandé.
+        $this->reversement(10_000, now()->subDays(90)->toDateTimeString());
+        $this->reversement(10_000, now()->subDays(60)->toDateTimeString());
+        $this->reversement(10_000, now()->subDays(30)->toDateTimeString());
+
+        $this->artisan('tonji:surveiller-flux', ['--jours' => 400])
+            ->doesntExpectOutputToContain('Décaissements en chaîne')
+            ->assertExitCode(0);
+    }
+
     // ── 5. Retraits élevés récurrents ────────────────────────────────────────
 
     public function test_des_retraits_eleves_repetes_sur_plusieurs_jours_sont_signales(): void

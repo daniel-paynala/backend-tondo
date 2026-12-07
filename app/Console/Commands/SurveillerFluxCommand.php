@@ -246,7 +246,7 @@ class SurveillerFluxCommand extends Command
         foreach ($groupes as $cle => $lignes) {
             [$numero, $cagnotteId] = explode('|', $cle, 2);
 
-            $pic = $this->picGlissant($lignes, $fenetreMin);
+            $pic = $this->meilleureFenetre($lignes, $fenetreMin * 60);
 
             $decrit = sprintf(
                 '%s → collecte %s — %d versements, %s FCFA en %d min',
@@ -275,42 +275,57 @@ class SurveillerFluxCommand extends Command
     }
 
     /**
-     * La fenêtre la plus chargée d'une suite de versements triés par date.
+     * La fenêtre la plus chargée d'une suite de mouvements triés par date.
      *
-     * @param  array<int, object> $lignes      Triés par `date_creation` croissante.
-     * @param  int                $fenetreMin  Largeur de la fenêtre, en minutes.
-     * @return array{nombre: int, cumul: int}
+     * ── Pourquoi une VRAIE fenêtre glissante, et pas la plage balayée ───────
+     *
+     * La première version du motif « décaissements en chaîne » se contentait
+     * de compter les reversements rapportés par la requête. Sur les données
+     * réelles, avec `--jours=400`, elle a produit ceci : « 3 reversements en
+     * 24 h, étalés sur 139 172 min » — soit quatre-vingt-seize jours. La
+     * borne de balayage avait avalé la fenêtre du motif, et « trois
+     * reversements rapprochés » était devenu « trois reversements dans toute
+     * l'histoire de la collecte ». À peu près toute collecte un peu active
+     * aurait fini par être signalée.
+     *
+     * La largeur du motif est donc appliquée ICI, indépendamment de la plage
+     * lue en base. `--jours` élargit ce qu'on va CHERCHER, jamais ce que le
+     * motif considère comme « rapproché ».
+     *
+     * @param  array<int, object> $lignes            Triés par `date_creation` croissante.
+     * @param  int                $largeurSecondes   Largeur de la fenêtre.
+     * @return array{nombre: int, cumul: int, etalement: int}  Étalement en secondes.
      */
-    private function picGlissant(array $lignes, int $fenetreMin): array
+    private function meilleureFenetre(array $lignes, int $largeurSecondes): array
     {
-        $meilleur = ['nombre' => 0, 'cumul' => 0];
+        $meilleur = ['nombre' => 0, 'cumul' => 0, 'etalement' => 0];
         $n        = count($lignes);
 
         // Horodatages en secondes, calculés une fois. On ne passe PAS par
         // `diffInMinutes` : sa valeur est signée depuis Carbon 3, donc
         // l'écart serait négatif dans ce sens de comparaison et la fenêtre ne
-        // se fermerait jamais — tous les versements tomberaient dans le même
+        // se fermerait jamais — tous les mouvements tomberaient dans le même
         // groupe. Une soustraction d'entiers ne dépend d'aucune version.
         $secondes = [];
         $montants = [];
-        foreach ($lignes as $k => $ligne) {
+        foreach (array_values($lignes) as $k => $ligne) {
             $secondes[$k] = Carbon::parse($ligne->date_creation)->getTimestamp();
             $montants[$k] = (int) ($ligne->montant_net ?? $ligne->montant);
         }
 
-        $largeur = $fenetreMin * 60;
-
         for ($i = 0; $i < $n; $i++) {
-            $cumul  = 0;
-            $compte = 0;
+            $cumul   = 0;
+            $compte  = 0;
+            $dernier = $secondes[$i];
 
             for ($j = $i; $j < $n; $j++) {
-                if ($secondes[$j] - $secondes[$i] > $largeur) {
+                if ($secondes[$j] - $secondes[$i] > $largeurSecondes) {
                     break;
                 }
 
                 $compte++;
-                $cumul += $montants[$j];
+                $cumul  += $montants[$j];
+                $dernier = $secondes[$j];
             }
 
             // On retient la fenêtre la plus NOMBREUSE, et à nombre égal la
@@ -318,7 +333,11 @@ class SurveillerFluxCommand extends Command
             // montant seul (déjà couvert par le motif « volume »).
             if ($compte > $meilleur['nombre']
                 || ($compte === $meilleur['nombre'] && $cumul > $meilleur['cumul'])) {
-                $meilleur = ['nombre' => $compte, 'cumul' => $cumul];
+                $meilleur = [
+                    'nombre'    => $compte,
+                    'cumul'     => $cumul,
+                    'etalement' => $dernier - $secondes[$i],
+                ];
             }
         }
 
@@ -411,28 +430,28 @@ class SurveillerFluxCommand extends Command
         }
 
         foreach ($groupes as $cagnotteId => $suite) {
-            if (count($suite) < $nombre) {
+            // La largeur du motif s'applique ICI, pas dans la requête : sinon
+            // `--jours=400` transformerait « trois reversements en 24 h » en
+            // « trois reversements dans toute l'histoire de la collecte ».
+            $pic = $this->meilleureFenetre($suite, $fenetreH * 3600);
+
+            if ($pic['nombre'] < $nombre) {
                 continue;
             }
-
-            $premier = Carbon::parse($suite[0]->date_creation)->getTimestamp();
-            $dernier = Carbon::parse(end($suite)->date_creation)->getTimestamp();
 
             // Tout est parti d'un bloc : c'est le découpage automatique d'un
             // montant au-delà du plafond, pas une chaîne de décisions.
-            if (($dernier - $premier) < $ecartMin * 60) {
+            if ($pic['etalement'] < $ecartMin * 60) {
                 continue;
             }
-
-            $cumul = array_sum(array_map(static fn ($p) => (int) $p->montant, $suite));
 
             $lignes[] = sprintf(
                 'collecte %s — %d reversements en %d h, %s FCFA, étalés sur %d min',
                 $this->referenceCollecte((string) $cagnotteId),
-                count($suite),
+                $pic['nombre'],
                 $fenetreH,
-                number_format($cumul, 0, ',', ' '),
-                (int) round(($dernier - $premier) / 60),
+                number_format($pic['cumul'], 0, ',', ' '),
+                (int) round($pic['etalement'] / 60),
             );
         }
 
