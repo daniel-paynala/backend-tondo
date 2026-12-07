@@ -43,6 +43,20 @@ class EcheanceCagnotte
     public const TYPE_CONCERNE = 'cagnotte_ouverte';
 
     /**
+     * Durée retenue quand le projet n'en règle aucune — six mois.
+     *
+     * Avant le 2026-12-07, l'absence de réglage valait « aucune limite » et
+     * aucune échéance n'était jamais posée. C'était le bon choix le jour où la
+     * colonne a été créée, pour ne fermer aucune cagnotte par surprise ; ça ne
+     * l'est plus depuis qu'on a écrit à Airtel que les six mois sont
+     * obligatoires.
+     */
+    public const DUREE_DEFAUT_JOURS = 180;
+
+    /** Plafond absolu. Aucune valeur au-delà n'est suivie, d'où qu'elle vienne. */
+    public const DUREE_MAX_JOURS = 180;
+
+    /**
      * Les rappels, en jours restants avant la clôture.
      *
      * Du plus lointain au plus proche : c'est l'ordre dans lequel ils partent,
@@ -65,12 +79,18 @@ class EcheanceCagnotte
     public function __construct(private readonly TondoConfigService $config) {}
 
     /**
-     * La durée maximale réglée, en jours. `null` = aucune limite.
+     * La durée maximale, en jours. Toujours une valeur, jamais `null`.
      *
-     * L'absence de réglage ne vaut PAS zéro : poser la colonne ne doit fermer
-     * aucune cagnotte tant que personne n'a décidé d'une durée.
+     * Le type de retour a cessé d'être nullable le 2026-12-07. Avant, `null`
+     * voulait dire « aucune limite » — poser la colonne ne devait fermer
+     * aucune cagnotte tant que personne n'avait décidé d'une durée. C'était
+     * juste le jour de sa création ; ça ne l'est plus depuis qu'on a écrit à
+     * Airtel que les six mois sont obligatoires.
+     *
+     * Le résultat est garanti dans [7, 180] tant que la base tient ses bornes,
+     * et plafonné ici de toute façon.
      */
-    public function dureeMax(string $projectId): ?int
+    public function dureeMax(string $projectId): int
     {
         // Mémorisé : le sérialiseur des collectes appelle ceci une fois par
         // cagnotte, et une liste de trente en ferait trente requêtes pour une
@@ -81,10 +101,23 @@ class EcheanceCagnotte
 
         $jours = $this->config->getOperatorConfig($projectId)['duree_max_cagnotte_jours'] ?? null;
 
-        return $this->dureeParProjet[$projectId] = $jours ? (int) $jours : null;
+        // Depuis le 2026-12-07, l'absence de réglage ne veut plus dire « aucune
+        // limite » : elle vaut six mois. C'est l'engagement pris auprès
+        // d'Airtel, et une colonne vide ne doit pas pouvoir le défaire.
+        //
+        // `?:` et non `??` : zéro aussi retombe sur le défaut. Zéro ne serait
+        // pas une durée courte, ce serait la suppression de la limite — la
+        // base le refuse désormais (contrainte `duree_max_bornes`), mais ce
+        // code ne doit pas dépendre d'elle pour être juste.
+        //
+        // Le plafond est appliqué ici aussi : une valeur supérieure à 180
+        // arrivée par un chemin oublié serait ramenée à 180 plutôt que suivie.
+        $jours = ((int) $jours) ?: self::DUREE_DEFAUT_JOURS;
+
+        return $this->dureeParProjet[$projectId] = min($jours, self::DUREE_MAX_JOURS);
     }
 
-    /** @var array<string, ?int> */
+    /** @var array<string, int> */
     private array $dureeParProjet = [];
 
     /**
