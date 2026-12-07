@@ -59,6 +59,11 @@ class TondoConfigService
             'tranches'           => $c['tranches'] ?? [],
             // Aucune durée maximale tant qu'aucune n'est réglée en base.
             'duree_max_cagnotte_jours' => null,
+            // Dispositif de modification encadrée : ÉTEINT quand aucune ligne
+            // de configuration n'existe. Un projet sans config ne doit pas
+            // hériter d'un pouvoir de modification que personne ne lui a donné.
+            'modification_cagnotte_controlee'    => false,
+            'modification_cagnotte_delai_heures' => null,
         ];
     }
 

@@ -283,6 +283,11 @@ final class Registre
         'tonji:rapport-activite'       => 'chaque jour à 07:05',
         'tonji:etancheite'             => 'chaque jour à 06:50',
         'tonji:echeances-cagnottes'    => 'chaque jour à 08:00',
+        // Applique les changements de paramètre de collecte dont le délai de
+        // 48 h est écoulé. Fréquente à dessein : tant qu'une demande est en
+        // attente, le retrait automatique de sa collecte est SUSPENDU, et cette
+        // suspension doit durer le délai — pas jusqu'au lendemain.
+        'tonji:appliquer-modifications' => 'toutes les 15 minutes',
         'queue:work'                   => 'chaque minute',
     ];
 
@@ -306,6 +311,9 @@ final class Registre
         'tonji:sante'                  => 93600,  // 26 h
         'tonji:rapport-activite'       => 93600,  // 26 h
         'tonji:etancheite'             => 93600,  // 26 h
+        // Quatre cadences de tolérance : le temps d'un décalage et d'un
+        // redémarrage, sans laisser une suspension de retrait traîner un jour.
+        'tonji:appliquer-modifications' => 3600,  // 1 h
         'queue:work'                   => 300,    // 5 min
     ];
 

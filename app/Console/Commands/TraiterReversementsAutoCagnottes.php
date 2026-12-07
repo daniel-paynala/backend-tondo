@@ -213,6 +213,31 @@ class TraiterReversementsAutoCagnottes extends Command
         return TondoCagnotte::where('type', 'cagnotte_ouverte')
             ->whereIn('statut', ['active', 'en_cours'])
             ->whereNotNull('numero_retrait')
+            // ── Suspension pendant une modification de paramètre ─────────────
+            //
+            // Décision de Daniel (2026-12-07) : tant qu'une modification est en
+            // attente de son délai, ce cron PASSE SON TOUR sur cette collecte.
+            // Verser pendant que l'organisateur peut encore annuler créerait un
+            // mouvement irréversible au pire moment — vers l'ancien numéro
+            // qu'il veut quitter, ou vers le nouveau avant que le délai l'ait
+            // validé.
+            //
+            // La clause vaut AUSSI pour la branche échéance ci-dessous, qui
+            // « ferme dans tous les cas » : une clôture déplace de l'argent,
+            // elle est donc concernée au même titre. La collecte se fermera au
+            // passage suivant, une fois la modification appliquée ou annulée —
+            // un retard de 48 h sur une clôture est acceptable, un virement
+            // vers un numéro contesté ne l'est pas.
+            //
+            // Sous-requête plutôt qu'un filtre en PHP : le planificateur passe
+            // sur tout le parc, et poser la question collecte par collecte
+            // ferait une requête par ligne.
+            ->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))
+                  ->from(project_table('cagnotte_modifications').' as m')
+                  ->whereColumn('m.cagnotte_id', project_table('cagnottes').'.id')
+                  ->where('m.statut', 'en_attente');
+            })
             ->where(function ($q) use ($today) {
                 // Le cas habituel.
                 $q->where(function ($w) {
