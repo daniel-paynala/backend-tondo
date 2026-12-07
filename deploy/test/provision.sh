@@ -225,6 +225,28 @@ Type=oneshot
 User=ec2-user
 WorkingDirectory=/var/www/Backend
 ExecStart=/usr/bin/php /var/www/Backend/artisan schedule:run
+
+# NE PAS RETIRER — sans cette ligne, les tâches de fond sont tuées.
+#
+# 12 des 16 tâches planifiées sont lancées en runInBackground(). Pour chacune,
+# systemd exécute en réalité :
+#     ( artisan <tache> ; artisan schedule:finish "<verrou>" "$?" ) &
+# et c'est ce second appel, lui seul, qui retire le verrou withoutOverlapping.
+#
+# Avec le KillMode par défaut (control-group), systemd balaie tout le groupe de
+# processus dès que « schedule:run » rend la main — au bout de 3 à 6 secondes.
+# L'enfant est tué avant le « ; », le verrou reste posé jusqu'à son expiration
+# par défaut de 24 HEURES, et la tâche est sautée à chaque passage sans un mot.
+#
+# Constaté sur la recette le 2026-12-06 : queue:work lancée à 15:30:56, unité
+# désactivée à 15:31:00, file d'attente sautée pendant 21 h. Même scénario à
+# 19:01:01 pour tonji:resume-quotidien. La course se joue à chaque minute (la
+# base est un Supabase distant : une seconde de latence suffit à la perdre).
+#
+# KillMode=process ne tue que le processus principal. withoutOverlapping
+# continue d'interdire les chevauchements — mieux, puisque le verrou se libère
+# enfin correctement.
+KillMode=process
 UNIT
 
 sudo tee /etc/systemd/system/tonji-planificateur.timer >/dev/null <<'UNIT'
