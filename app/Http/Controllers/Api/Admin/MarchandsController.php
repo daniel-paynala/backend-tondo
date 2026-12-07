@@ -85,18 +85,31 @@ class MarchandsController extends Controller
 
         $verdict = $verification->verifier($data['numero_tel'], $projectId);
 
-        if ($verdict['operateur'] !== 'airtel') {
+        // Règle unique : {@see VerificationNumeroRetrait::accepte()}. L'opérateur
+        // doit savoir décaisser ET le compte être vérifié. Ce contrôle ne
+        // refusait auparavant que sur un compte affirmé inexistant : un numéro
+        // dont la vérification était INDISPONIBLE passait, et le transfert
+        // échouait plus tard.
+        if (($verdict['payoutOk'] ?? false) !== true) {
             return response()->json([
                 'message' => 'Ce numéro n\'est pas un numéro Airtel Money : le transfert vers ce marchand échouerait.',
                 'code'    => 'operateur_non_supporte',
             ], 422);
         }
 
-        if ($verdict['kycOk'] === false) {
-            return response()->json([
-                'message' => 'Aucun compte Airtel Money actif sur ce numéro.',
-                'code'    => 'compte_inactif',
-            ], 422);
+        if ($verdict['kycOk'] !== true) {
+            // Deux cas distincts : le compte n'existe pas (définitif) ou la
+            // vérification est momentanément injoignable (réessayable). Les
+            // confondre enverrait l'administrateur corriger un numéro juste.
+            return response()->json($verdict['kycOk'] === false
+                ? [
+                    'message' => 'Aucun compte Airtel Money actif sur ce numéro.',
+                    'code'    => 'compte_inactif',
+                ]
+                : [
+                    'message' => 'Vérification du numéro indisponible pour l\'instant. Réessayez dans quelques minutes.',
+                    'code'    => 'verification_indisponible',
+                ], 422);
         }
 
         $type = self::typeSelonOperateur($data['numero_tel']);
@@ -147,7 +160,8 @@ class MarchandsController extends Controller
         if (isset($data['numero_tel']) && $data['numero_tel'] !== $marchand->numero_tel) {
             $verdict = $verification->verifier($data['numero_tel'], $projectId);
 
-            if ($verdict['operateur'] !== 'airtel' || $verdict['kycOk'] === false) {
+            // Même règle unique qu'à la création.
+            if (! VerificationNumeroRetrait::accepte($verdict)) {
                 return response()->json([
                     'message' => 'Ce numéro n\'est pas un compte Airtel Money actif.',
                     'code'    => 'numero_refuse',

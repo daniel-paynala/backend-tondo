@@ -146,20 +146,31 @@ class ProfilController extends Controller
         $faits = app(VerificationNumeroRetrait::class)
             ->verifier($data['numero'], $request->user()->project_id);
 
-        $message = match (true) {
-            $faits['operateur'] === 'moov'
-                => 'Assurez-vous d\'avoir un compte Moov Money actif sur ce numéro.',
-            $faits['operateur'] !== 'airtel'
-                => 'Opérateur non reconnu.',
-            $faits['kycOk'] === true
-                => 'Compte Airtel Money vérifié.',
-            $faits['kycOk'] === false
-                => 'Ce numéro ne possède pas de compte Airtel Money actif.',
-            default
-                => 'Vérification indisponible pour l\'instant.',
+        // La DÉCISION est rendue par le serveur, pas déduite par chaque client.
+        // Avant, l'API ne rendait que des faits et l'app, le web et le bot en
+        // tiraient chacun leur conclusion — c'est ainsi qu'un numéro Moov était
+        // accepté par deux canaux sur trois.
+        $accepte = VerificationNumeroRetrait::accepte($faits);
+        $motif   = VerificationNumeroRetrait::motifRefus($faits);
+
+        $message = match ($motif) {
+            null => 'Compte Airtel Money vérifié.',
+            VerificationNumeroRetrait::REFUS_PAYOUT => sprintf(
+                "Nous ne pouvons pas encore envoyer d'argent vers un numéro %s. "
+                . 'Utilisez un numéro Airtel Money.',
+                ucfirst((string) $faits['operateur']),
+            ),
+            VerificationNumeroRetrait::REFUS_OPERATEUR    => 'Opérateur non reconnu.',
+            VerificationNumeroRetrait::REFUS_SANS_COMPTE  => 'Ce numéro ne possède pas de compte Airtel Money actif.',
+            default                                       => 'Vérification indisponible pour l\'instant.',
         };
 
         return response()->json([
+            // Le seul champ sur lequel un client doit se décider.
+            'accepte'   => $accepte,
+            'motif'     => $motif,
+            // Conservés pour l'affichage et la compatibilité des clients déjà
+            // déployés, qui lisent encore `operateur` et `kyc_ok`.
             'operateur' => $faits['operateur'],
             'kyc_ok'    => $faits['kycOk'],
             'titulaire' => $faits['titulaire'],
