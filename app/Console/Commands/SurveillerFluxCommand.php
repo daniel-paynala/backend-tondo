@@ -93,6 +93,9 @@ class SurveillerFluxCommand extends Command
 
     private Carbon $depuis;
 
+    /** Lignes de détail reprises par motif dans le courriel d'alerte. */
+    private const LIGNES_PAR_COURRIEL = 20;
+
     /** Références des collectes, résolues une fois pour toutes. */
     private ?array $references = null;
 
@@ -163,12 +166,14 @@ class SurveillerFluxCommand extends Command
                 continue;
             }
 
-            $lignes[] = sprintf(
-                'compte %s — %s FCFA en %d cotisation(s)',
-                $g->user_id,
-                number_format((int) $g->total, 0, ',', ' '),
-                (int) $g->n,
-            );
+            $lignes[] = [
+                'compte ' . $g->user_id,
+                sprintf(
+                    '%s FCFA en %d cotisation(s)',
+                    number_format((int) $g->total, 0, ',', ' '),
+                    (int) $g->n,
+                ),
+            ];
         }
 
         $this->signaler('Volume anormal par compte', 'fort', $lignes);
@@ -194,12 +199,14 @@ class SurveillerFluxCommand extends Command
                 continue;
             }
 
-            $lignes[] = sprintf(
-                'collecte %s — %s FCFA en %d cotisation(s)',
-                $this->referenceCollecte($g->cagnotte_id),
-                number_format((int) $g->total, 0, ',', ' '),
-                (int) $g->n,
-            );
+            $lignes[] = [
+                'collecte ' . $this->referenceCollecte($g->cagnotte_id),
+                sprintf(
+                    '%s FCFA en %d cotisation(s)',
+                    number_format((int) $g->total, 0, ',', ' '),
+                    (int) $g->n,
+                ),
+            ];
         }
 
         $this->signaler('Volume anormal par collecte', 'faible', $lignes);
@@ -248,14 +255,15 @@ class SurveillerFluxCommand extends Command
 
             $pic = $this->meilleureFenetre($lignes, $fenetreMin * 60);
 
-            $decrit = sprintf(
-                '%s → collecte %s — %d versements, %s FCFA en %d min',
-                $numero,
-                $this->referenceCollecte($cagnotteId),
-                $pic['nombre'],
-                number_format($pic['cumul'], 0, ',', ' '),
-                $fenetreMin,
-            );
+            $decrit = [
+                $numero . ' → collecte ' . $this->referenceCollecte($cagnotteId),
+                sprintf(
+                    '%d versements, %s FCFA en %d min',
+                    $pic['nombre'],
+                    number_format($pic['cumul'], 0, ',', ' '),
+                    $fenetreMin,
+                ),
+            ];
 
             if ($pic['nombre'] >= $nombreFort && $pic['cumul'] >= $cumulFort) {
                 // Le cumul franchit le plafond par transaction alors
@@ -383,14 +391,16 @@ class SurveillerFluxCommand extends Command
                 continue;
             }
 
-            $lignes[] = sprintf(
-                'collecte %s — %s FCFA entrés en %d h, %s FCFA ressortis (%s)',
-                $this->referenceCollecte($payout->cagnotte_id),
-                number_format($entre, 0, ',', ' '),
-                $fenetreH,
-                number_format((int) $payout->montant, 0, ',', ' '),
-                $payout->trans_id,
-            );
+            $lignes[] = [
+                'collecte ' . $this->referenceCollecte($payout->cagnotte_id),
+                sprintf(
+                    '%s FCFA entrés en %d h, %s FCFA ressortis · %s',
+                    number_format($entre, 0, ',', ' '),
+                    $fenetreH,
+                    number_format((int) $payout->montant, 0, ',', ' '),
+                    $payout->trans_id,
+                ),
+            ];
         }
 
         $this->signaler('Entrée massive suivie d\'une sortie immédiate', 'fort', $lignes);
@@ -445,14 +455,16 @@ class SurveillerFluxCommand extends Command
                 continue;
             }
 
-            $lignes[] = sprintf(
-                'collecte %s — %d reversements en %d h, %s FCFA, étalés sur %d min',
-                $this->referenceCollecte((string) $cagnotteId),
-                $pic['nombre'],
-                $fenetreH,
-                number_format($pic['cumul'], 0, ',', ' '),
-                (int) round($pic['etalement'] / 60),
-            );
+            $lignes[] = [
+                'collecte ' . $this->referenceCollecte((string) $cagnotteId),
+                sprintf(
+                    '%d reversements en %d h, %s FCFA, étalés sur %d min',
+                    $pic['nombre'],
+                    $fenetreH,
+                    number_format($pic['cumul'], 0, ',', ' '),
+                    (int) round($pic['etalement'] / 60),
+                ),
+            ];
         }
 
         $this->signaler('Décaissements en chaîne sur une même collecte', 'fort', $lignes);
@@ -502,13 +514,15 @@ class SurveillerFluxCommand extends Command
                 continue;
             }
 
-            $lignes[] = sprintf(
-                '%s — %d jours à %s FCFA ou plus (total %s FCFA)',
-                $numero,
-                count($joursCharges),
-                number_format($montantJour, 0, ',', ' '),
-                number_format(array_sum($joursCharges), 0, ',', ' '),
-            );
+            $lignes[] = [
+                (string) $numero,
+                sprintf(
+                    '%d jours à %s FCFA ou plus · total %s FCFA',
+                    count($joursCharges),
+                    number_format($montantJour, 0, ',', ' '),
+                    number_format(array_sum($joursCharges), 0, ',', ' '),
+                ),
+            ];
         }
 
         $this->signaler('Retraits élevés répétés sur plusieurs jours', 'fort', $lignes);
@@ -562,12 +576,14 @@ class SurveillerFluxCommand extends Command
                 }
             }
 
-            $decrit = sprintf(
-                '%s — bénéficiaire de %d collectes, %d créateur(s) distinct(s)',
-                $numero,
-                count($collectes),
-                count($auteurs),
-            );
+            $decrit = [
+                (string) $numero,
+                sprintf(
+                    'bénéficiaire de %d collectes, %d créateur(s) distinct(s)',
+                    count($collectes),
+                    count($auteurs),
+                ),
+            ];
 
             if (count($auteurs) >= $seuilCreateurs) {
                 $forts[] = $decrit;
@@ -628,12 +644,14 @@ class SurveillerFluxCommand extends Command
 
             $vues[$payout->cagnotte_id] = true;
 
-            $lignes[] = sprintf(
-                'collecte %s — %s FCFA reversés %d h après sa création',
-                $this->referenceCollecte($payout->cagnotte_id),
-                number_format((int) $payout->montant, 0, ',', ' '),
-                (int) round($ecart / 3600),
-            );
+            $lignes[] = [
+                'collecte ' . $this->referenceCollecte($payout->cagnotte_id),
+                sprintf(
+                    '%s FCFA reversés %d h après sa création',
+                    number_format((int) $payout->montant, 0, ',', ' '),
+                    (int) round($ecart / 3600),
+                ),
+            ];
         }
 
         $this->signaler('Collecte créée et vidée dans la foulée', 'faible', $lignes);
@@ -668,7 +686,10 @@ class SurveillerFluxCommand extends Command
                 continue;
             }
 
-            $lignes[] = sprintf('%s — %d reversements en échec', $g->numero_tel, (int) $g->n);
+            $lignes[] = [
+                (string) $g->numero_tel,
+                sprintf('%d reversements en échec', (int) $g->n),
+            ];
         }
 
         $this->signaler('Échecs de reversement répétés vers un même numéro', 'faible', $lignes);
@@ -719,7 +740,17 @@ class SurveillerFluxCommand extends Command
         return (string) ($this->references[$cagnotteId] ?? $cagnotteId);
     }
 
-    /** @param array<int, string> $lignes */
+    /**
+     * Enregistre un motif.
+     *
+     * Chaque ligne est un couple **(information, aperçu)** : à gauche l'entité
+     * concernée — un numéro, un compte, une collecte — à droite ce qu'on a
+     * mesuré sur elle. La séparation n'est pas cosmétique : elle permet de
+     * balayer une colonne du regard pour repérer un numéro qui revient d'un
+     * motif à l'autre, ce qu'une phrase continue rendait pénible.
+     *
+     * @param array<int, array{0: string, 1: string}> $lignes
+     */
     private function signaler(string $titre, string $gravite, array $lignes): void
     {
         if ($lignes === []) {
@@ -756,9 +787,7 @@ class SurveillerFluxCommand extends Command
             }
 
             if ($this->option('details')) {
-                foreach ($motif['lignes'] as $ligne) {
-                    $this->line('      ' . $ligne);
-                }
+                $this->table(['Information', 'Aperçu'], $motif['lignes']);
             }
         }
 
@@ -779,7 +808,21 @@ class SurveillerFluxCommand extends Command
             ),
         ]);
 
-        if ($this->option('alerter')) {
+        // Écrire aux administrateurs, mais pas tous les matins pour rien.
+        //
+        // Le courriel ne part que s'il y a au moins un motif SÉRIEUX. Les
+        // motifs faibles — versements rapprochés, collecte éclair, échecs de
+        // reversement — sont fréquents et bénins ; en faire une alerte
+        // quotidienne n'apprendrait qu'une chose aux admins : à archiver le
+        // message sans l'ouvrir. Ils restent visibles dans la sortie de la
+        // commande et dans le journal, et le courriel les liste QUAND il
+        // part : une alerte qui arrive doit porter le tableau complet.
+        //
+        // `surveillance.alerter_si_faible` lève cette retenue pour qui veut
+        // tout recevoir.
+        $alerterFaibles = (bool) config('surveillance.alerter_si_faible', false);
+
+        if ($this->option('alerter') && ($forts > 0 || $alerterFaibles)) {
             $this->alerter($notifier, $total, $forts);
         }
 
@@ -797,16 +840,46 @@ class SurveillerFluxCommand extends Command
             return;
         }
 
+        // Le détail part DANS le courriel, pas une invitation à lancer une
+        // commande : un administrateur n'a pas accès au serveur. Une alerte
+        // qu'on ne peut pas instruire depuis sa boîte n'est pas une alerte,
+        // c'est une notification.
         $corps = '<p>La surveillance des flux a relevé des motifs à examiner. '
             . 'Aucun n\'est une preuve : chacun a une explication honnête au '
-            . 'moins aussi probable que l\'autre. Rien n\'a été bloqué.</p><ul>';
+            . 'moins aussi probable que l\'autre. <strong>Rien n\'a été '
+            . 'bloqué ni suspendu.</strong></p>';
 
         foreach ($this->motifs as $motif) {
-            $nombre = count($motif['lignes']);
-            $corps .= "<li><strong>{$motif['titre']}</strong> : {$nombre}</li>";
-        }
+            $nombre  = count($motif['lignes']);
+            $gravite = $motif['gravite'] === 'fort' ? 'Sérieux' : 'À noter';
+            $titre   = e($motif['titre']);
 
-        $corps .= '</ul><p>Détail : <code>php artisan tonji:surveiller-flux --details</code></p>';
+            $corps .= "<p style=\"margin:18px 0 6px\"><strong>{$titre}</strong> "
+                . "— {$nombre} ({$gravite})</p>"
+                . '<table cellpadding="6" cellspacing="0" border="0" '
+                . 'style="border-collapse:collapse;width:100%;font-size:14px">';
+
+            // Plafonné : un courriel de mille lignes ne se lit pas, et
+            // au-delà de ce nombre le motif relève d'une investigation, pas
+            // d'une lecture matinale.
+            foreach (array_slice($motif['lignes'], 0, self::LIGNES_PAR_COURRIEL) as $ligne) {
+                [$info, $apercu] = $ligne;
+
+                $corps .= '<tr>'
+                    . '<td style="border-top:1px solid #e6e0d6;white-space:nowrap">'
+                    . '<strong>' . e($info) . '</strong></td>'
+                    . '<td style="border-top:1px solid #e6e0d6">' . e($apercu) . '</td>'
+                    . '</tr>';
+            }
+
+            if ($nombre > self::LIGNES_PAR_COURRIEL) {
+                $reste = $nombre - self::LIGNES_PAR_COURRIEL;
+                $corps .= '<tr><td colspan="2" style="border-top:1px solid #e6e0d6">'
+                    . "<em>… et {$reste} autre(s).</em></td></tr>";
+            }
+
+            $corps .= '</table>';
+        }
 
         $envoyes = $notifier->notifier(
             $projectId,

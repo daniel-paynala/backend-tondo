@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Services\Mail\AdminNotifier;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -592,5 +593,126 @@ class SurveillerFluxTest extends TestCase
         $this->artisan('tonji:surveiller-flux')
             ->expectsOutputToContain('Aucun motif à examiner.')
             ->assertExitCode(0);
+    }
+
+    // ── L'alerte aux administrateurs ─────────────────────────────────────────
+
+    /** Remplace le notifieur par un espion et rend ses appels. */
+    private function espionnerLesAlertes(): object
+    {
+        $espion = new class extends AdminNotifier {
+            /** @var array<int, array<string, string>> */
+            public array $appels = [];
+
+            // Pas d'appel au parent : on ne veut ni MailgunSender ni réseau.
+            public function __construct() {}
+
+            public function notifier(
+                string $projectId,
+                string $categorie,
+                string $subject,
+                string $titre,
+                string $corpsHtml,
+                ?string $ctaLabel = null,
+                ?string $ctaUrl = null,
+            ): int {
+                $this->appels[] = [
+                    'categorie' => $categorie,
+                    'sujet'     => $subject,
+                    'corps'     => $corpsHtml,
+                ];
+
+                return 1;
+            }
+        };
+
+        $this->app->instance(AdminNotifier::class, $espion);
+
+        return $espion;
+    }
+
+    public function test_un_motif_serieux_ecrit_aux_administrateurs(): void
+    {
+        $espion = $this->espionnerLesAlertes();
+
+        $this->cotisation(200_000, $this->ilYA(40));
+        $this->cotisation(200_000, $this->ilYA(30));
+        $this->cotisation(200_000, $this->ilYA(20));
+
+        $this->artisan('tonji:surveiller-flux', ['--alerter' => true])->assertExitCode(1);
+
+        $this->assertCount(1, $espion->appels);
+        $this->assertSame('problemes', $espion->appels[0]['categorie']);
+        $this->assertStringContainsString('sérieux', $espion->appels[0]['sujet']);
+    }
+
+    public function test_le_courriel_porte_le_detail_et_pas_une_invitation_a_lancer_une_commande(): void
+    {
+        // Un administrateur n'a pas accès au serveur. Une alerte qu'il ne peut
+        // pas instruire depuis sa boîte n'est pas une alerte, c'est une
+        // notification.
+        $espion = $this->espionnerLesAlertes();
+
+        $this->cotisation(200_000, $this->ilYA(40));
+        $this->cotisation(200_000, $this->ilYA(30));
+        $this->cotisation(200_000, $this->ilYA(20));
+
+        $this->artisan('tonji:surveiller-flux', ['--alerter' => true]);
+
+        $corps = $espion->appels[0]['corps'];
+
+        // L'information à gauche, l'aperçu à droite.
+        $this->assertStringContainsString('+24177000001', $corps);
+        $this->assertStringContainsString('collecte 100001', $corps);
+        $this->assertStringContainsString('3 versements', $corps);
+
+        // Et la mention qui évite la panique : rien n'a été bloqué.
+        $this->assertStringContainsString('bloqué', $corps);
+    }
+
+    public function test_des_motifs_faibles_seuls_n_ecrivent_a_personne(): void
+    {
+        // Versements rapprochés, collecte éclair, échecs de reversement : tous
+        // fréquents et bénins. En faire un courriel quotidien n'apprendrait
+        // aux admins qu'à archiver sans ouvrir — et le jour où un motif
+        // sérieux tombe, il se perdrait dans le bruit.
+        $espion = $this->espionnerLesAlertes();
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->cotisation(100, $this->ilYA(50 - $i * 5));
+        }
+
+        $this->artisan('tonji:surveiller-flux', ['--alerter' => true])
+            ->expectsOutputToContain('Versements rapprochés répétés')
+            ->assertExitCode(0);
+
+        $this->assertSame([], $espion->appels);
+    }
+
+    public function test_la_retenue_sur_les_motifs_faibles_se_leve_par_configuration(): void
+    {
+        config(['surveillance.alerter_si_faible' => true]);
+        $espion = $this->espionnerLesAlertes();
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->cotisation(100, $this->ilYA(50 - $i * 5));
+        }
+
+        $this->artisan('tonji:surveiller-flux', ['--alerter' => true])->assertExitCode(0);
+
+        $this->assertCount(1, $espion->appels);
+    }
+
+    public function test_sans_alerter_on_n_ecrit_jamais(): void
+    {
+        $espion = $this->espionnerLesAlertes();
+
+        $this->cotisation(200_000, $this->ilYA(40));
+        $this->cotisation(200_000, $this->ilYA(30));
+        $this->cotisation(200_000, $this->ilYA(20));
+
+        $this->artisan('tonji:surveiller-flux')->assertExitCode(1);
+
+        $this->assertSame([], $espion->appels);
     }
 }
