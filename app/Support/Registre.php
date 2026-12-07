@@ -292,6 +292,11 @@ final class Registre
         // attente, le retrait automatique de sa collecte est SUSPENDU, et cette
         // suspension doit durer le délai — pas jusqu'au lendemain.
         'tonji:appliquer-modifications' => 'toutes les 15 minutes',
+        // Signale les motifs de flux à examiner (volume anormal,
+        // fractionnement, entrée massive suivie d'une sortie immédiate).
+        // Après le rapport d'activité : on lit les chiffres du jour
+        // avant d'être interpellé sur une de ses lignes.
+        'tonji:surveiller-flux'        => 'chaque jour à 07:10',
         'queue:work'                   => 'chaque minute',
     ];
 
