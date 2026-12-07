@@ -281,6 +281,10 @@ final class Registre
         'tonji:agreger-evenements'     => 'chaque jour à 02:00',
         'tonji:sante'                  => 'chaque jour à 07:00',
         'tonji:rapport-activite'       => 'chaque jour à 07:05',
+        // Rattrape et contrôle le registre des commissions Paynala
+        // (`payout_paynala`). Avant l'étanchéité et la sonde de santé,
+        // pour qu'elles lisent une caisse déjà à jour.
+        'tonji:reconcilier-caisse'     => 'chaque jour à 06:40',
         'tonji:etancheite'             => 'chaque jour à 06:50',
         'tonji:echeances-cagnottes'    => 'chaque jour à 08:00',
         // Applique les changements de paramètre de collecte dont le délai de

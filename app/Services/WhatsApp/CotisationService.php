@@ -7,6 +7,7 @@ use App\Models\TondoUser;
 use App\Support\CollecteGuard;
 use App\Support\FraisCalculator;
 use App\Support\PlafondResolver;
+use App\Services\CaissePaynala;
 use App\Services\OperateurDetectorService;
 use App\Services\PaynalaPaymentService;
 use App\Services\TondoConfigService;
@@ -646,6 +647,11 @@ class CotisationService
                         'cumul_cotisations' => DB::raw('cumul_cotisations + ' . $montantNet),
                         'updated_at'        => now(),
                     ]);
+
+                // Registre de caisse. Best-effort : ne peut pas faire échouer
+                // le crédit, le rattrapage est assuré par
+                // `tonji:reconcilier-caisse`.
+                app(CaissePaynala::class)->enregistrerDepuisTransId($transId);
             });
         } catch (\Throwable $e) {
             return ['statut' => 'erreur', 'message' => $e->getMessage()];
@@ -763,6 +769,12 @@ class CotisationService
                     'cumul_cotisations' => DB::raw('cumul_cotisations + ' . $netAmount),
                     'updated_at'        => now(),
                 ]);
+
+            // Registre de caisse. Posé APRÈS le claim atomique : seul le
+            // déclencheur qui a réellement crédité passe ici, les perdants
+            // sont sortis plus haut. L'index UNIQUE du registre reste la
+            // garde de dernier ressort.
+            app(CaissePaynala::class)->enregistrer($payin);
         });
     }
 

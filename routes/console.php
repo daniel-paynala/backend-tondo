@@ -11,6 +11,7 @@ use App\Console\Commands\AgregerEvenementsCommand;
 use App\Console\Commands\AppliquerModificationsCommand;
 use App\Console\Commands\TraiterReversementsAutoCagnottes;
 use App\Console\Commands\VerifierPaiementsEnAttenteCommand;
+use App\Console\Commands\ReconcilierCaisseCommand;
 use App\Console\Commands\ReconcilierPayinsCommand;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
@@ -209,5 +210,21 @@ Schedule::command('queue:work', [
         '--tries=1',
     ])
     ->everyMinute()
+    ->withoutOverlapping()
+    ->runInBackground();
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Réconciliation de la caisse Paynala — chaque jour à 06h40
+//
+// Repose les lignes de commission manquantes dans `payout_paynala` et
+// confronte le registre aux payins. Placée AVANT l'étanchéité (06:50) et la
+// sonde de santé (07:00) pour qu'elles lisent une caisse déjà rattrapée.
+//
+// N'insère que dans `payout_paynala` : aucun UPDATE, aucun DELETE, aucun
+// mouvement d'argent possible.
+// ─────────────────────────────────────────────────────────────────────────────
+Schedule::command(ReconcilierCaisseCommand::class)
+    ->dailyAt('06:40')
+    ->timezone('Africa/Libreville')
     ->withoutOverlapping()
     ->runInBackground();

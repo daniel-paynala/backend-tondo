@@ -8,6 +8,7 @@ use App\Support\CollecteGuard;
 use App\Support\FraisCalculator;
 use App\Support\PlafondResolver;
 use App\Contracts\PushNotifier;
+use App\Services\CaissePaynala;
 use App\Services\OperateurDetectorService;
 use App\Services\PaynalaPaymentService;
 use App\Services\TondoConfigService;
@@ -366,6 +367,13 @@ class CotisationsController extends Controller
                             'cumul_cotisations' => DB::raw('cumul_cotisations + ' . $netAmount),
                             'updated_at'        => now(),
                         ]);
+
+                    // Registre de caisse : la part Paynala sur cette cotisation.
+                    // Best-effort, dans la transaction mais incapable de la faire
+                    // échouer — l'argent est arrivé, une ligne comptable absente
+                    // ne doit pas annuler le crédit. `tonji:reconcilier-caisse`
+                    // repose ce qui manque.
+                    app(CaissePaynala::class)->enregistrer($payin);
                 });
             } catch (\Throwable $e) {
                 return response()->json(['message' => 'Erreur lors de la mise à jour du paiement.', 'error' => $e->getMessage()], 500);
@@ -697,6 +705,11 @@ class CotisationsController extends Controller
                         'cumul_cotisations' => DB::raw('cumul_cotisations + ' . $montantNet),
                         'updated_at'        => now(),
                     ]);
+
+                // Registre de caisse — voir la note du flux Airtel ci-dessus.
+                // Relecture par trans_id : la ligne de payin vient d'être
+                // insérée dans cette même transaction, elle est donc visible.
+                app(CaissePaynala::class)->enregistrerDepuisTransId($transId);
             });
         } catch (\Throwable $e) {
             return response()->json([
