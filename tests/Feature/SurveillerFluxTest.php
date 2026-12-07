@@ -33,6 +33,8 @@ class SurveillerFluxTest extends TestCase
             $t->uuid('id')->primary();
             $t->string('project_id');
             $t->string('reference')->nullable();
+            $t->string('user_id')->nullable();
+            $t->timestamp('date_creation')->nullable();
             $t->timestamps();
         });
 
@@ -55,6 +57,7 @@ class SurveillerFluxTest extends TestCase
             $t->string('project_id');
             $t->string('cagnotte_id');
             $t->string('trans_id')->unique();
+            $t->string('numero_tel')->nullable();
             $t->bigInteger('montant');
             $t->string('statut');
             $t->timestamp('date_creation')->nullable();
@@ -64,6 +67,10 @@ class SurveillerFluxTest extends TestCase
         foreach ([[$this->cagnotteA, '100001'], [$this->cagnotteB, '100002']] as [$id, $ref]) {
             DB::table('tondo_cagnottes')->insert([
                 'id' => $id, 'project_id' => $this->projectId, 'reference' => $ref,
+                'user_id' => 'createur-1',
+                // Nées il y a longtemps : le motif « collecte éclair » ne doit
+                // pas se déclencher sur les collectes de décor.
+                'date_creation' => now()->subDays(60),
                 'created_at' => now(), 'updated_at' => now(),
             ]);
         }
@@ -82,6 +89,49 @@ class SurveillerFluxTest extends TestCase
             'surveillance.entree_sortie.fenetre_h'    => 24,
             'surveillance.entree_sortie.entree_min'   => 500_000,
             'surveillance.entree_sortie.part_sortie'  => 0.8,
+            'surveillance.chaine.fenetre_h'           => 24,
+            'surveillance.chaine.nombre'              => 3,
+            'surveillance.chaine.ecart_min'           => 15,
+            'surveillance.recurrence.fenetre_j'       => 7,
+            'surveillance.recurrence.montant_jour'    => 500_000,
+            'surveillance.recurrence.jours'           => 3,
+            'surveillance.numero_partage.fenetre_j'   => 30,
+            'surveillance.numero_partage.collectes'   => 5,
+            'surveillance.numero_partage.createurs'   => 3,
+            'surveillance.eclair.heures'              => 24,
+            'surveillance.eclair.montant_min'         => 500_000,
+            'surveillance.echecs.fenetre_j'           => 7,
+            'surveillance.echecs.nombre'              => 5,
+        ]);
+    }
+
+    /** Crée une collecte supplémentaire, avec son créateur. */
+    private function collecte(string $id, string $reference, string $createur, ?string $creeeLe = null): void
+    {
+        DB::table('tondo_cagnottes')->insert([
+            'id'            => $id,
+            'project_id'    => $this->projectId,
+            'reference'     => $reference,
+            'user_id'       => $createur,
+            'date_creation' => Carbon::parse($creeeLe ?? now()->subDays(60)->toDateTimeString()),
+            'created_at'    => now(),
+            'updated_at'    => now(),
+        ]);
+    }
+
+    private function reversementEchoue(string $quand, string $numero, string $cagnotte = 'cag-aaa'): void
+    {
+        DB::table('tondo_payout')->insert([
+            'id'            => (string) Str::uuid(),
+            'project_id'    => $this->projectId,
+            'cagnotte_id'   => $cagnotte,
+            'trans_id'      => 'S' . Str::random(16),
+            'numero_tel'    => $numero,
+            'montant'       => 1_000,
+            'statut'        => 'echec',
+            'date_creation' => Carbon::parse($quand),
+            'created_at'    => now(),
+            'updated_at'    => now(),
         ]);
     }
 
@@ -109,13 +159,18 @@ class SurveillerFluxTest extends TestCase
         ]);
     }
 
-    private function reversement(int $montant, string $quand, string $cagnotte = 'cag-aaa'): void
-    {
+    private function reversement(
+        int $montant,
+        string $quand,
+        string $cagnotte = 'cag-aaa',
+        string $numero = '+24166000001',
+    ): void {
         DB::table('tondo_payout')->insert([
             'id'            => (string) Str::uuid(),
             'project_id'    => $this->projectId,
             'cagnotte_id'   => $cagnotte,
             'trans_id'      => 'S' . Str::random(16),
+            'numero_tel'    => $numero,
             'montant'       => $montant,
             'statut'        => 'succes',
             'date_creation' => Carbon::parse($quand),
@@ -377,5 +432,145 @@ class SurveillerFluxTest extends TestCase
         $this->artisan('tonji:surveiller-flux', ['--jours' => 7, '--details' => true])
             ->expectsOutputToContain('Fractionnement caractérisé')
             ->assertExitCode(1);
+    }
+
+    // ── 4. Décaissements en chaîne ───────────────────────────────────────────
+
+    public function test_des_reversements_en_chaine_sont_signales(): void
+    {
+        // Trois retraits espacés de vingt minutes : trois décisions
+        // successives, pas un découpage automatique.
+        $this->reversement(10_000, $this->ilYA(60));
+        $this->reversement(10_000, $this->ilYA(40));
+        $this->reversement(10_000, $this->ilYA(20));
+
+        $this->artisan('tonji:surveiller-flux', ['--details' => true])
+            ->expectsOutputToContain('Décaissements en chaîne')
+            ->assertExitCode(1);
+    }
+
+    public function test_un_decoupage_automatique_n_est_pas_une_chaine(): void
+    {
+        // Les trois envois partent en deux minutes : c'est le produit qui
+        // découpe un montant au-delà du plafond par envoi. Le signaler
+        // reviendrait à alerter sur le fonctionnement normal à chaque gros
+        // reversement, et plus personne ne lirait l'alerte.
+        $this->reversement(10_000, $this->ilYA(32));
+        $this->reversement(10_000, $this->ilYA(31));
+        $this->reversement(10_000, $this->ilYA(30));
+
+        $this->artisan('tonji:surveiller-flux')
+            ->doesntExpectOutputToContain('Décaissements en chaîne')
+            ->assertExitCode(0);
+    }
+
+    // ── 5. Retraits élevés récurrents ────────────────────────────────────────
+
+    public function test_des_retraits_eleves_repetes_sur_plusieurs_jours_sont_signales(): void
+    {
+        // Même bénéficiaire, 600 000 par jour, trois jours. Réparti sur trois
+        // collectes distinctes pour isoler le motif de la chaîne.
+        $this->collecte('cag-ccc', '100003', 'createur-1');
+        $this->collecte('cag-ddd', '100004', 'createur-1');
+
+        $this->reversement(600_000, now()->subDays(1)->toDateTimeString(), 'cag-aaa', '+24166000009');
+        $this->reversement(600_000, now()->subDays(2)->toDateTimeString(), 'cag-ccc', '+24166000009');
+        $this->reversement(600_000, now()->subDays(3)->toDateTimeString(), 'cag-ddd', '+24166000009');
+
+        $this->artisan('tonji:surveiller-flux', ['--details' => true])
+            ->expectsOutputToContain('Retraits élevés répétés')
+            ->assertExitCode(1);
+    }
+
+    public function test_un_gros_retrait_isole_n_est_pas_un_rythme(): void
+    {
+        // Une cagnotte qui aboutit. C'est l'usage même du produit.
+        $this->reversement(600_000, now()->subDays(1)->toDateTimeString(), 'cag-aaa', '+24166000009');
+
+        $this->artisan('tonji:surveiller-flux')
+            ->doesntExpectOutputToContain('Retraits élevés répétés')
+            ->assertExitCode(0);
+    }
+
+    // ── 6. Un numéro au service de plusieurs collectes ───────────────────────
+
+    public function test_un_numero_qui_encaisse_pour_des_createurs_differents_est_serieux(): void
+    {
+        // Cinq collectes, trois créateurs, un seul bénéficiaire : plusieurs
+        // personnes collectent, une seule touche.
+        $createurs = ['createur-1', 'createur-2', 'createur-3', 'createur-2', 'createur-3'];
+        foreach ($createurs as $i => $createur) {
+            $id = 'cag-p' . $i;
+            $this->collecte($id, '20000' . $i, $createur);
+            $this->reversement(10_000, $this->ilYA(100 + $i), $id, '+24166000009');
+        }
+
+        $this->artisan('tonji:surveiller-flux', ['--details' => true])
+            ->expectsOutputToContain('créateurs différents')
+            ->assertExitCode(1);
+    }
+
+    public function test_un_organisateur_avec_plusieurs_collectes_reste_un_signal_faible(): void
+    {
+        // Cinq collectes, un seul créateur, qui encaisse sur son numéro :
+        // c'est un organisateur actif, pas un montage.
+        for ($i = 0; $i < 5; $i++) {
+            $id = 'cag-q' . $i;
+            $this->collecte($id, '30000' . $i, 'createur-1');
+            $this->reversement(10_000, $this->ilYA(100 + $i), $id, '+24166000009');
+        }
+
+        $this->artisan('tonji:surveiller-flux')
+            ->expectsOutputToContain('encaisse pour plusieurs collectes')
+            ->doesntExpectOutputToContain('créateurs différents')
+            ->assertExitCode(0);
+    }
+
+    // ── 7. Collecte éclair ───────────────────────────────────────────────────
+
+    public function test_une_collecte_creee_et_videe_dans_la_foulee_est_signalee(): void
+    {
+        $this->collecte('cag-eee', '100005', 'createur-9', now()->subHours(3)->toDateTimeString());
+        $this->reversement(600_000, $this->ilYA(30), 'cag-eee');
+
+        $this->artisan('tonji:surveiller-flux', ['--details' => true])
+            ->expectsOutputToContain('créée et vidée dans la foulée')
+            // Gravité faible : une collecte urgente honnête — un deuil, un
+            // accident — a exactement cette forme.
+            ->assertExitCode(0);
+    }
+
+    public function test_une_collecte_ancienne_qui_se_reverse_n_est_pas_un_eclair(): void
+    {
+        // cag-aaa est née il y a soixante jours.
+        $this->reversement(600_000, $this->ilYA(30));
+
+        $this->artisan('tonji:surveiller-flux')
+            ->doesntExpectOutputToContain('créée et vidée dans la foulée')
+            ->assertExitCode(0);
+    }
+
+    // ── 8. Échecs de reversement répétés ─────────────────────────────────────
+
+    public function test_des_echecs_de_reversement_repetes_sont_signales(): void
+    {
+        for ($i = 0; $i < 5; $i++) {
+            $this->reversementEchoue($this->ilYA(100 + $i * 10), '+24166000009');
+        }
+
+        $this->artisan('tonji:surveiller-flux', ['--details' => true])
+            ->expectsOutputToContain('Échecs de reversement répétés')
+            ->assertExitCode(0);
+    }
+
+    public function test_quelques_echecs_ne_declenchent_rien(): void
+    {
+        for ($i = 0; $i < 4; $i++) {
+            $this->reversementEchoue($this->ilYA(100 + $i * 10), '+24166000009');
+        }
+
+        $this->artisan('tonji:surveiller-flux')
+            ->expectsOutputToContain('Aucun motif à examiner.')
+            ->assertExitCode(0);
     }
 }
