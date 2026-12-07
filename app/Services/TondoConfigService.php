@@ -131,7 +131,7 @@ class TondoConfigService
 
         if (! $clean) {
             // Numéro vide ou entièrement masqué → détection impossible.
-            return ['operateur' => null, 'operateur_logo' => null];
+            return ['operateur' => null, 'operateur_logo' => null, 'pays' => null];
         }
 
         // On ne charge que les configs actives pour ce projet.
@@ -158,13 +158,18 @@ class TondoConfigService
                     return [
                         'operateur'      => $cfg->operateur,      // Ex : 'airtel'.
                         'operateur_logo' => $cfg->logo,           // URL du logo (pour l'UI).
+                        // Le pays vient avec, parce que les capacités se
+                        // règlent sur le COUPLE opérateur/pays : sans lui,
+                        // `CapacitesOperateur::pour()` ne sait rien dire et
+                        // répond « aucune capacité ».
+                        'pays'           => $cfg->pays,
                     ];
                 }
             }
         }
 
         // Aucun opérateur détecté pour ce numéro.
-        return ['operateur' => null, 'operateur_logo' => null];
+        return ['operateur' => null, 'operateur_logo' => null, 'pays' => null];
     }
 
     /**

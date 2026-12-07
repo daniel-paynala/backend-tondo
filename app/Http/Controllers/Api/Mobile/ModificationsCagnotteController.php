@@ -132,21 +132,49 @@ class ModificationsCagnotteController extends Controller
             ], 409);
         }
 
-        // ── Le numéro visé encaisse-t-il vraiment ? ──────────────────────────
+        // ── Le numéro visé peut-il vraiment recevoir les fonds ? ─────────────
         //
         // Remplacer un numéro qui marche par un numéro mort serait pire que de
         // ne rien changer : la collecte deviendrait inencaissable, et on ne le
-        // découvrirait qu'au reversement suivant. On ne refuse que sur un REFUS
-        // AFFIRMÉ : si l'opérateur ne répond pas, ou s'il s'agit de Moov qui ne
-        // propose aucun KYC, on laisse passer — une panne amont ne doit pas
-        // bloquer un parcours légitime.
+        // découvrirait qu'au reversement suivant.
+        //
+        // La règle est celle de {@see VerificationNumeroRetrait::accepte()},
+        // commune à tous les canaux : l'opérateur doit savoir DÉCAISSER et le
+        // compte doit être vérifié.
+        //
+        // ⚠️ On laissait auparavant passer Moov et les vérifications
+        // indisponibles, au motif qu'une panne amont ne doit pas bloquer un
+        // parcours légitime. C'était une erreur pour ce champ précis : nous
+        // n'avons pas d'API de décaissement Moov, donc un numéro Moov gravé
+        // ici rendait la collecte inencaissable — et le numéro est immuable dès
+        // qu'elle est active (RÈGLE 3). Mieux vaut faire attendre que graver
+        // une impasse.
         $faits = app(VerificationNumeroRetrait::class)->verifier($nouveau, $user->project_id);
 
-        if (($faits['kycOk'] ?? null) === false) {
+        if (! VerificationNumeroRetrait::accepte($faits)) {
+            $motif = VerificationNumeroRetrait::motifRefus($faits);
+
             return response()->json([
-                'code'    => 'numero_sans_compte',
-                'message' => 'Ce numéro n\'a pas de compte Mobile Money actif. '
-                    .'Vérifiez-le : un numéro sans compte ne pourrait pas recevoir les fonds.',
+                'code'    => match ($motif) {
+                    VerificationNumeroRetrait::REFUS_PAYOUT       => 'operateur_sans_decaissement',
+                    VerificationNumeroRetrait::REFUS_OPERATEUR    => 'operateur_inconnu',
+                    VerificationNumeroRetrait::REFUS_SANS_COMPTE  => 'numero_sans_compte',
+                    default                                       => 'verification_indisponible',
+                },
+                'message' => match ($motif) {
+                    VerificationNumeroRetrait::REFUS_PAYOUT => sprintf(
+                        "Nous ne pouvons pas encore envoyer d'argent vers un numéro %s. "
+                        . 'Indiquez un numéro Airtel Money : la collecte y sera reversée.',
+                        ucfirst((string) ($faits['operateur'] ?? '')),
+                    ),
+                    VerificationNumeroRetrait::REFUS_OPERATEUR
+                        => 'Opérateur non reconnu pour ce numéro. Indiquez un numéro Airtel Money.',
+                    VerificationNumeroRetrait::REFUS_SANS_COMPTE
+                        => 'Ce numéro n\'a pas de compte Mobile Money actif. '
+                            . 'Vérifiez-le : un numéro sans compte ne pourrait pas recevoir les fonds.',
+                    default
+                        => 'Vérification du numéro indisponible pour l\'instant. Réessayez dans quelques minutes.',
+                },
             ], 422);
         }
 
