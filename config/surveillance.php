@@ -101,8 +101,78 @@ return [
         'part_sortie' => (float) env('SURVEILLANCE_ES_PART_SORTIE', 0.8),
     ],
 
+    // ── 4. Décaissements en chaîne ──────────────────────────────────────────
+    //
+    // Plusieurs reversements successifs sur une même collecte.
+    //
+    // ⚠️ L'ÉCART MINIMUM EST LA CLÉ DE CE MOTIF. Au-delà du plafond par envoi,
+    // le système découpe LUI-MÊME un reversement en plusieurs envois (cf.
+    // `AirtelFeesCalculator::plan()` et `cagnottes.nombre_splits`), et ces
+    // envois-là partent d'un bloc, en quelques secondes. Sans l'écart minimum
+    // on signalerait le fonctionnement normal du produit à chaque gros
+    // reversement. Ce qu'on cherche, c'est une SUITE de retraits décidés
+    // séparément.
+    'chaine' => [
+        'fenetre_h' => (int) env('SURVEILLANCE_CHAINE_FENETRE_H', 24),
+        'nombre'    => (int) env('SURVEILLANCE_CHAINE_NOMBRE', 3),
+        'ecart_min' => (int) env('SURVEILLANCE_CHAINE_ECART_MIN', 15),
+    ],
+
+    // ── 5. Retraits élevés récurrents ───────────────────────────────────────
+    //
+    // Un même numéro bénéficiaire qui encaisse gros, jour après jour. Un gros
+    // retrait isolé est banal — une cagnotte qui aboutit. Le même gros retrait
+    // répété est un rythme, et un rythme n'est pas un événement.
+    //
+    // La fenêtre est en JOURS et dépasse volontairement le balayage quotidien
+    // par défaut : une récurrence sur trois jours serait invisible si on ne
+    // regardait qu'un jour. `--jours` ne peut qu'élargir cette fenêtre, jamais
+    // la rétrécir.
+    'recurrence' => [
+        'fenetre_j'     => (int) env('SURVEILLANCE_RECURRENCE_FENETRE_J', 7),
+        'montant_jour'  => (int) env('SURVEILLANCE_RECURRENCE_MONTANT_JOUR', 500_000),
+        'jours'         => (int) env('SURVEILLANCE_RECURRENCE_JOURS', 3),
+    ],
+
+    // ── 6. Un numéro de retrait au service de plusieurs collectes ───────────
+    //
+    // Le numéro de retrait est IMMUABLE une fois la collecte active (RÈGLE 3).
+    // Un même numéro qui encaisse pour beaucoup de collectes dit donc quelque
+    // chose de durable, pas un accident de saisie.
+    //
+    // Un seul créateur derrière ces collectes : banal, c'est un organisateur
+    // qui en gère plusieurs. Plusieurs créateurs qui encaissent tous vers le
+    // même numéro : c'est le faisceau — plusieurs personnes collectent, une
+    // seule touche.
+    'numero_partage' => [
+        'fenetre_j'  => (int) env('SURVEILLANCE_PARTAGE_FENETRE_J', 30),
+        'collectes'  => (int) env('SURVEILLANCE_PARTAGE_COLLECTES', 5),
+        'createurs'  => (int) env('SURVEILLANCE_PARTAGE_CREATEURS', 3),
+    ],
+
+    // ── 7. Collecte éclair ──────────────────────────────────────────────────
+    //
+    // Créée, remplie et vidée dans la journée. Peut être une collecte urgente
+    // parfaitement honnête — un deuil, un accident — d'où la gravité faible.
+    'eclair' => [
+        'heures'      => (int) env('SURVEILLANCE_ECLAIR_HEURES', 24),
+        'montant_min' => (int) env('SURVEILLANCE_ECLAIR_MONTANT_MIN', 500_000),
+    ],
+
+    // ── 8. Échecs de décaissement répétés ───────────────────────────────────
+    //
+    // Signal autant opérationnel que de sécurité : un numéro mort qu'on
+    // s'obstine à servir, ou quelqu'un qui teste des numéros.
+    'echecs' => [
+        'fenetre_j' => (int) env('SURVEILLANCE_ECHECS_FENETRE_J', 7),
+        'nombre'    => (int) env('SURVEILLANCE_ECHECS_NOMBRE', 5),
+    ],
+
     // Fenêtre balayée par défaut, en jours. Un jour pour le passage planifié ;
     // `--jours=` permet de remonter plus loin à la main, pour un contrôle
     // rétrospectif ou une demande d'Airtel portant sur une période donnée.
+    //
+    // Les motifs qui portent leur propre fenêtre (récurrence, numéro partagé,
+    // échecs) la gardent : `--jours` ne peut qu'élargir, jamais rétrécir.
     'jours_par_defaut' => (int) env('SURVEILLANCE_JOURS', 1),
 ];
