@@ -204,6 +204,18 @@ class ReconcilierCaisseCommand extends Command
             return self::FAILURE;
         }
 
+        if ($sec) {
+            // Ne pas annoncer une caisse cohérente alors que l'écart affiché
+            // juste au-dessus ne l'est pas : en dry-run il est normal, parce
+            // que le rattrapage n'a pas eu lieu. Le dire plutôt que de
+            // laisser croire que tout est en ordre.
+            $this->info($aPoser > 0
+                ? "{$aPoser} ligne(s) seraient posées — relancer sans --dry-run."
+                : 'Rien à rattraper.');
+
+            return self::SUCCESS;
+        }
+
         $this->info('Caisse cohérente.');
 
         return self::SUCCESS;
