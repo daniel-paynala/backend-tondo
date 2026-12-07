@@ -215,6 +215,25 @@ class BotUiMenus
         }
 
         $lignes[] = ['id' => '4', 'titre' => 'Fermer la cagnotte'];
+
+        // Numéro de retrait : identifiant 6, affiché AVANT le retour.
+        //
+        // 6 et non 3 : les identifiants ne glissent jamais (voir plus haut),
+        // et 3 reste réservé à « Payer » même quand le service est fermé.
+        // L'ordre d'AFFICHAGE, lui, garde « Retour » en dernier — convention
+        // de tous les autres menus du bot, et une liste tappable se lit par
+        // ses libellés, pas par ses numéros.
+        //
+        // La ligne DISPARAÎT quand le dispositif est éteint au niveau du
+        // projet : ce n'est pas un verrou momentané sur cette collecte, c'est
+        // une fonctionnalité absente. La barrer inviterait à réessayer demain.
+        if ($contexte['menu_modif_numero_actif'] ?? false) {
+            // Aucune durée ici : le délai est réglable par projet et ce fichier
+            // n'a pas la configuration. Le chiffre exact est dit à l'étape
+            // suivante, lu là où il est réglé.
+            $lignes[] = ['id' => '6', 'titre' => 'Numéro de retrait', 'desc' => 'En changer · avec délai'];
+        }
+
         $lignes[] = ['id' => '5', 'titre' => '◀️ Retour à la liste'];
 
         return [

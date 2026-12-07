@@ -3,8 +3,10 @@
 namespace App\Services\WhatsApp;
 
 use App\Models\TondoCagnotte;
+use App\Models\TondoCagnotteModification;
 use App\Models\TondoPaiementEnAttente;
 use App\Models\TondoUser;
+use App\Services\ModificationCagnotte;
 use App\Services\ReceiptService;
 use App\Services\OtpService;
 use App\Services\VerificationNumeroRetrait;
@@ -1831,6 +1833,9 @@ class BotService
             'gerer.fermer.confirm'   => $this->handleGererFermerConfirm($numero, $texte),
             'gerer.fermer.num'       => $this->handleGererFermerNum($numero, $texte),
             'gerer.fermer.otp'       => $this->handleGererFermerOtp($numero, $texte),
+            'gerer.retrait.numero'   => $this->handleGererRetraitNumero($numero, $texte),
+            'gerer.retrait.otp'      => $this->handleGererRetraitOtp($numero, $texte),
+            'gerer.retrait.encours'  => $this->handleGererRetraitEnCours($numero, $texte),
             'gerer.tontine'          => $this->handleGererTontine($numero, $texte),
             'gerer.tontine.ordre'    => $this->handleGererTontineOrdre($numero, $texte),
             'gerer.tontine.hist'     => $this->handleGererTontineHistorique($numero, $texte),
@@ -2090,11 +2095,13 @@ class BotService
         // L'état du service est rangé en session pour que la LISTE TAPPABLE
         // propose exactement les mêmes options que le texte : le
         // WebhookController n'a que l'étape, pas la collecte.
+        $modifNumero = $this->modificationNumeroActive();
         $this->session->set($numero, 'gerer.cagnotte', array_merge($newData, [
-            'menu_marchand_actif' => $sorties['marchand_actif'] ?? false,
+            'menu_marchand_actif'     => $sorties['marchand_actif'] ?? false,
+            'menu_modif_numero_actif' => $modifNumero,
         ]));
 
-        $options = $this->optionsMenuCagnotte($sorties);
+        $options = $this->optionsMenuCagnotte($sorties, $modifNumero);
 
         return <<<TXT
         💼 *{$cagnotte->titre}* · N°{$ref}
@@ -2126,7 +2133,7 @@ class BotService
      *
      * @param  array{transfert: bool, marchand: bool, marchand_actif: bool} $sorties
      */
-    private function optionsMenuCagnotte(array $sorties): string
+    private function optionsMenuCagnotte(array $sorties, bool $modifNumero = false): string
     {
         $lignes = ['1️⃣  *Historique* des transactions'];
 
@@ -2143,6 +2150,19 @@ class BotService
         }
 
         $lignes[] = '4️⃣  *Fermer* la cagnotte';
+
+        // 6 et non 3 : les numéros ne glissent pas, 3 reste réservé à
+        // « Payer ». Affiché avant le retour, qui reste le dernier de tous les
+        // menus du bot. Absent — et non barré — quand le dispositif est éteint
+        // au projet : c'est une fonctionnalité qui n'existe pas ici, pas un
+        // verrou momentané sur cette collecte.
+        if ($modifNumero) {
+            // Pas de durée dans le libellé : le délai est réglable par projet
+            // et ce rendu n'a pas la configuration sous la main. Le chiffre
+            // exact est annoncé à l'étape suivante, lu là où il est réglé.
+            $lignes[] = '6️⃣  *Numéro de retrait* — en changer _(avec délai)_';
+        }
+
         $lignes[] = '5️⃣  Retour à la liste';
 
         return implode("\n", $lignes);
@@ -2243,11 +2263,13 @@ class BotService
             $paiements = $this->gererCagnotteSvc->historiquePaiements($cagnotte);
 
             if ($paiements->isEmpty()) {
-                $sorties = $this->sortiesDe($cagnotte);
+                $sorties     = $this->sortiesDe($cagnotte);
+                $modifNumero = $this->modificationNumeroActive();
                 $this->session->set($numero, 'gerer.cagnotte', array_merge($data, [
-                    'menu_marchand_actif' => $sorties['marchand_actif'] ?? false,
+                    'menu_marchand_actif'     => $sorties['marchand_actif'] ?? false,
+                    'menu_modif_numero_actif' => $modifNumero,
                 ]));
-                $options = $this->optionsMenuCagnotte($sorties);
+                $options = $this->optionsMenuCagnotte($sorties, $modifNumero);
 
                 return <<<TXT
                 📊 *Historique — {$cagnotte->titre}*
@@ -2294,6 +2316,15 @@ class BotService
 
             0️⃣  Retour menu
             TXT;
+        }
+
+        // ── 6 · Changer le numéro de retrait ─────────────────────────────────
+        //
+        // Placé avant la lecture des verrous de sortie : changer un numéro
+        // n'est pas une sortie d'argent, les verrous `transfert`/`marchand`
+        // ne le concernent pas.
+        if ($texte === '6') {
+            return $this->ouvrirModificationNumero($numero, $cagnotte, $data);
         }
 
         // ── 2 · Transférer à une personne ────────────────────────────────────
@@ -2360,11 +2391,394 @@ class BotService
             TXT;
         }
 
-        $attendus = ($sorties['marchand_actif'] ?? false)
-            ? '*1*, *2*, *3*, *4* ou *5*'
-            : '*1*, *2*, *4* ou *5*';
+        // Le rappel doit énumérer exactement ce que le menu vient d'afficher :
+        // annoncer un 6 absent, ou l'omettre alors qu'il est là, fait taper
+        // dans le vide.
+        // L'ordre est celui de l'affichage, retour en dernier.
+        $chiffres = ['*1*', '*2*'];
+
+        if ($sorties['marchand_actif'] ?? false) {
+            $chiffres[] = '*3*';
+        }
+
+        $chiffres[] = '*4*';
+
+        if ($data['menu_modif_numero_actif'] ?? false) {
+            $chiffres[] = '*6*';
+        }
+
+        $chiffres[] = '*5*';
+
+        $dernier  = array_pop($chiffres);
+        $attendus = implode(', ', $chiffres) . ' ou ' . $dernier;
 
         return "⚠️ Tapez {$attendus}.\n\n#️⃣ _pour revenir en arrière_";
+    }
+
+    // ── 3-bis — Gérer > Numéro de retrait ─────────────────────────────────────
+    //
+    // Amendement à RÈGLE 3 tranché par Daniel le 2026-12-07 : le numéro de
+    // retrait n'est plus gravé pour toujours, mais il ne se change pas d'un
+    // geste. Trois temps, décrits dans {@see ModificationCagnotte} :
+    //
+    //   1. un OTP sur le numéro de l'ORGANISATEUR ;
+    //   2. un délai (48 h par défaut) pendant lequel il peut annuler et pendant
+    //      lequel le RETRAIT AUTOMATIQUE de la collecte est suspendu ;
+    //   3. l'application par le planificateur.
+    //
+    // Le parcours bot ne refait PAS la règle : il appelle le même service que
+    // l'app et le web ({@see ModificationCagnotte::demander}) et la même
+    // vérification de numéro ({@see VerificationNumeroRetrait::accepte}).
+    // Seules les formulations sont propres au canal.
+    //
+    // ⚠️ RÉSERVE CONSIGNÉE, ET TRANCHÉE PAR DANIEL (2026-12-07) : un OTP tapé
+    // dans une conversation WhatsApp a moins de valeur probante qu'un code
+    // saisi dans l'app — le fil de discussion conserve le code en clair, et
+    // c'est précisément le champ anti-fraude. Daniel a demandé le parcours
+    // malgré cette réserve ; voir `claude-link/decisions.md` (2026-12-07).
+
+    /**
+     * Le dispositif de modification est-il allumé pour ce projet ?
+     *
+     * Lecture isolée : une config illisible vaut « éteint ». Une exigence
+     * qu'on n'a pas pu lire ne doit jamais valoir « autorisé ».
+     */
+    private function modificationNumeroActive(): bool
+    {
+        try {
+            return app(ModificationCagnotte::class)->active($this->tondoProjectId());
+        } catch (\Throwable $e) {
+            Log::error('[bot] dispositif de modification de numéro illisible', [
+                'erreur' => $e->getMessage(),
+            ]);
+
+            return false;
+        }
+    }
+
+    /**
+     * Entrée du parcours : option 6 du menu d'une cagnotte.
+     *
+     * @param  array<string, mixed> $data Données de session.
+     */
+    private function ouvrirModificationNumero(string $numero, TondoCagnotte $cagnotte, array $data): string
+    {
+        // Relu AU MOMENT DU CLIC, comme les verrous de sortie : l'interrupteur
+        // a pu être éteint pendant que le menu était affiché. Sans ce second
+        // contrôle, le gérant saisirait un numéro pour s'entendre refuser à la
+        // validation.
+        if (! $this->modificationNumeroActive()) {
+            return "🔒 Le changement de numéro de retrait n'est pas disponible.\n\n"
+                . $this->retourMenuCagnotte($numero, $cagnotte, $data);
+        }
+
+        $modifs = app(ModificationCagnotte::class);
+
+        // Une demande vit déjà : on la montre au lieu d'en ouvrir une seconde.
+        // Empiler les demandes repousserait l'échéance à chaque tentative.
+        if ($demande = $modifs->enAttente($cagnotte->id)) {
+            return $this->resumeModificationEnCours($numero, $cagnotte, $data, $demande);
+        }
+
+        $actuel = $this->maskPhoneNum((string) $cagnotte->numero_retrait);
+        $delai  = $modifs->delaiHeures($cagnotte->project_id);
+
+        $this->session->set($numero, 'gerer.retrait.numero', $data);
+
+        return <<<TXT
+        🔁 *Changer le numéro de retrait*
+
+        Numéro actuel : *{$actuel}*
+        C'est sur lui que la collecte est reversée.
+
+        ⚠️ Le changement ne prend effet que *{$delai} h* après votre
+        confirmation, et le *reversement automatique est suspendu* pendant ce
+        délai. Vous pourrez annuler jusqu'à l'échéance.
+
+        Entrez le *nouveau numéro* :
+        _(format : 0XXXXXXXX)_
+
+        #️⃣ _pour revenir en arrière_
+        TXT;
+    }
+
+    /**
+     * Affiche la demande en cours et propose de l'annuler.
+     *
+     * @param  array<string, mixed> $data Données de session.
+     */
+    private function resumeModificationEnCours(
+        string $numero,
+        TondoCagnotte $cagnotte,
+        array $data,
+        TondoCagnotteModification $demande,
+    ): string {
+        $this->session->set($numero, 'gerer.retrait.encours', array_merge($data, [
+            'modif_id' => $demande->id,
+        ]));
+
+        $nouveau = $this->maskPhoneNum((string) $demande->valeur);
+        $quand   = $demande->effectif_le->timezone('Africa/Libreville')->format('d/m/Y à H:i');
+
+        return <<<TXT
+        ⏳ *Changement déjà en cours*
+
+        Nouveau numéro : *{$nouveau}*
+        Effet le *{$quand}*
+
+        Le reversement automatique est suspendu jusque-là.
+
+        1️⃣  *Annuler* ce changement
+        2️⃣  Le laisser
+
+        #️⃣ _pour revenir en arrière_
+        TXT;
+    }
+
+    /**
+     * Étape 'gerer.retrait.encours' : annuler, ou laisser.
+     */
+    private function handleGererRetraitEnCours(string $numero, string $texte): string
+    {
+        $data     = $this->session->data($numero);
+        $cagnotte = TondoCagnotte::find($data['cagnotte_id'] ?? null);
+
+        if (! $cagnotte) {
+            return $this->erreurEtMenu($numero, "❌ Session expirée. Recommencez.");
+        }
+
+        if ($texte === '2') {
+            return $this->retourMenuCagnotte($numero, $cagnotte, $data);
+        }
+
+        if ($texte !== '1') {
+            return "⚠️ Tapez *1* pour annuler le changement ou *2* pour le laisser.\n\n#️⃣ _pour revenir en arrière_";
+        }
+
+        // Renoncer ne demande PAS d'OTP : ça remet la collecte dans l'état que
+        // l'organisateur avait choisi et relance le reversement automatique.
+        // L'OTP garde ce qui change la destination de l'argent, pas ce qui la
+        // laisse où elle est.
+        $annulee = app(ModificationCagnotte::class)->annuler(
+            (string) ($data['modif_id'] ?? ''),
+            (string) ($data['user_id'] ?? ''),
+        );
+
+        $actuel = $this->maskPhoneNum((string) $cagnotte->numero_retrait);
+
+        $entete = $annulee
+            ? "✅ *Changement annulé.*\nLe numéro de retrait reste *{$actuel}*, et le reversement automatique reprend."
+            // Pas de cause affirmée : l'annulation peut échouer parce que la
+            // demande vient d'être appliquée, parce qu'elle a déjà été annulée,
+            // ou parce qu'elle a été déposée par quelqu'un d'autre. Nommer la
+            // mauvaise ferait chercher au mauvais endroit.
+            : "⚠️ Ce changement n'est plus annulable depuis ici.\nVérifiez son état dans l'application.";
+
+        return $entete . "\n\n" . $this->retourMenuCagnotte($numero, $cagnotte, $data);
+    }
+
+    /**
+     * Étape 'gerer.retrait.numero' : saisie du nouveau numéro, puis OTP.
+     */
+    private function handleGererRetraitNumero(string $numero, string $texte): string
+    {
+        $data     = $this->session->data($numero);
+        $cagnotte = TondoCagnotte::find($data['cagnotte_id'] ?? null);
+        $gerant   = TondoUser::find($data['user_id'] ?? null);
+
+        if (! $cagnotte || ! $gerant) {
+            return $this->erreurEtMenu($numero, "❌ Session expirée. Recommencez.");
+        }
+
+        $nouveau = $this->normaliserNumero($texte);
+
+        if (! $nouveau) {
+            return "⚠️ Numéro invalide. Format : *0XXXXXXXX*\n\n#️⃣ _pour revenir en arrière_";
+        }
+
+        // Déjà le numéro en place : enregistrer la demande suspendrait le
+        // reversement automatique 48 h pour ne rien changer du tout.
+        if ($this->memeNumeroRetrait($nouveau, (string) $cagnotte->numero_retrait)) {
+            return "ℹ️ C'est déjà le numéro de retrait de cette collecte.\n\n"
+                . $this->retourMenuCagnotte($numero, $cagnotte, $data);
+        }
+
+        // Remplacer un numéro qui marche par un numéro mort serait pire que de
+        // ne rien changer : la collecte deviendrait inencaissable, et on ne le
+        // découvrirait qu'au reversement suivant. Même règle que l'app et le
+        // web — l'opérateur doit savoir DÉCAISSER, et le compte être vérifié.
+        $faits = app(VerificationNumeroRetrait::class)->verifier($nouveau, $cagnotte->project_id);
+
+        if (! VerificationNumeroRetrait::accepte($faits)) {
+            return $this->refusNumeroRetrait($faits)
+                . "\n\nEntrez un *autre numéro* :\n_(format : 0XXXXXXXX)_\n\n#️⃣ _pour revenir en arrière_";
+        }
+
+        // Le code part sur le numéro de l'ORGANISATEUR — celui vérifié à
+        // l'entrée du parcours « Gérer » — et jamais sur le nouveau numéro.
+        // C'est une élévation d'authentification : elle prouve que la
+        // conversation n'est pas détournée. L'envoyer au destinataire ne
+        // prouverait rien, un complice le lirait tout aussi bien.
+        $numeroGerant = (string) ($data['numero_payeur'] ?? '');
+
+        if ($numeroGerant === '') {
+            return $this->erreurEtMenu($numero, "❌ Session expirée. Recommencez.");
+        }
+
+        [$otp, $hint] = $this->envoyerOtp($numeroGerant);
+
+        $this->session->set($numero, 'gerer.retrait.otp', array_merge($data, [
+            'retrait_numero'     => $nouveau,
+            'retrait_otp_numero' => $numeroGerant,
+            'otp'                => $otp,
+        ]));
+
+        $masque    = $this->maskPhoneNum($nouveau);
+        $gerantNum = $this->maskPhoneNum($numeroGerant);
+        $delai     = app(ModificationCagnotte::class)->delaiHeures($cagnotte->project_id);
+        $titulaire = trim((string) ($faits['titulaire'] ?? ''));
+        $cible     = $titulaire !== '' ? "*{$titulaire}* ({$masque})" : "*{$masque}*";
+
+        return <<<TXT
+        🔐 *Confirmation requise*
+
+        Nouveau numéro de retrait : {$cible}
+        Effet *{$delai} h* après confirmation · reversement automatique suspendu jusque-là
+
+        Un code a été envoyé au *{$gerantNum}*.{$hint}
+        Entrez le code à 6 chiffres pour valider :
+
+        #️⃣ _pour revenir en arrière_
+        TXT;
+    }
+
+    /**
+     * Étape 'gerer.retrait.otp' : vérification du code, puis enregistrement.
+     */
+    private function handleGererRetraitOtp(string $numero, string $texte): string
+    {
+        $data = $this->session->data($numero);
+        $code = trim($texte);
+
+        if (! preg_match('/^\d{6}$/', $code)) {
+            return "⚠️ Entrez le code à *6 chiffres*.\n\n#️⃣ _pour revenir en arrière_";
+        }
+
+        $cagnotte = TondoCagnotte::find($data['cagnotte_id'] ?? null);
+        $gerant   = TondoUser::find($data['user_id'] ?? null);
+        $cible    = (string) ($data['retrait_numero'] ?? '');
+
+        if (! $cagnotte || ! $gerant || $cible === '') {
+            return $this->erreurEtMenu($numero, "❌ Session expirée. Recommencez.");
+        }
+
+        // Vérifié sur le MÊME numéro que celui de l'envoi, relu en session :
+        // dériver le numéro autrement ici ferait échouer un code pourtant bon.
+        if (! $this->verifierOtp((string) ($data['retrait_otp_numero'] ?? ''), $code, $data['otp'] ?? null)) {
+            return "❌ Code incorrect ou expiré.\nRessayez ou #️⃣ pour revenir en arrière.";
+        }
+
+        try {
+            $demande = app(ModificationCagnotte::class)->demander(
+                cagnotte:  $cagnotte,
+                demandeur: $gerant,
+                champ:     TondoCagnotteModification::CHAMP_NUMERO_RETRAIT,
+                valeur:    $cible,
+                canal:     'whatsapp',
+            );
+        } catch (\Throwable $e) {
+            Log::error('handleGererRetraitOtp: enregistrement impossible', [
+                'cagnotte' => $cagnotte->reference,
+                'err'      => $e->getMessage(),
+            ]);
+
+            return "❌ Erreur technique — le numéro de retrait n'a *pas* été changé.\n"
+                . "Contactez contact@tonji.ga.\n\n"
+                . $this->retourMenuCagnotte($numero, $cagnotte, $data);
+        }
+
+        // `demander()` rend la demande déjà vivante au lieu d'en empiler une
+        // seconde. Si sa valeur n'est pas celle qu'on vient de saisir, une
+        // autre demande est arrivée entre-temps (app, web, ou second appareil)
+        // et c'est elle qui tient. Le dire, plutôt que d'annoncer un numéro
+        // qui n'est pas celui qui sera appliqué.
+        if ((string) $demande->valeur !== $cible) {
+            return $this->resumeModificationEnCours($numero, $cagnotte, $data, $demande);
+        }
+
+        $masque = $this->maskPhoneNum((string) $demande->valeur);
+        $quand  = $demande->effectif_le->timezone('Africa/Libreville')->format('d/m/Y à H:i');
+
+        $this->session->set($numero, 'gerer.retrait.encours', array_merge($data, [
+            'modif_id' => $demande->id,
+        ]));
+
+        return <<<TXT
+        ✅ *Changement enregistré*
+
+        Nouveau numéro de retrait : *{$masque}*
+        Effet le *{$quand}*
+
+        D'ici là, le numéro actuel reste en place et le *reversement
+        automatique est suspendu*.
+
+        1️⃣  *Annuler* ce changement
+        2️⃣  Retour au menu de la cagnotte
+
+        #️⃣ _pour revenir en arrière_
+        TXT;
+    }
+
+    /**
+     * Deux numéros désignent-ils le même abonné ?
+     *
+     * Comparaison sur les 8 derniers chiffres, comme côté app : le même
+     * abonné s'écrit `074XXXXXX`, `+241 74 XX XX XX` ou `24174XXXXXX`, et une
+     * comparaison littérale ferait passer pour un changement ce qui n'en est
+     * pas un — suspendant le reversement automatique 48 h pour rien.
+     */
+    private function memeNumeroRetrait(string $a, string $b): bool
+    {
+        $a = preg_replace('/\D/', '', $a) ?? '';
+        $b = preg_replace('/\D/', '', $b) ?? '';
+
+        return $a !== '' && $b !== '' && substr($a, -8) === substr($b, -8);
+    }
+
+    /**
+     * Message de refus d'un numéro de retrait, pour le parcours de MODIFICATION.
+     *
+     * La règle vient du service partagé ({@see VerificationNumeroRetrait::motifRefus}),
+     * seules les phrases sont d'ici. {@see VerificationNumeroRetrait::verdictWhatsApp}
+     * ne convient pas : ses messages disent « ne sera plus modifiable après la
+     * création », ce qui est faux dans un parcours où l'on modifie justement.
+     *
+     * @param  array<string, mixed> $faits Sortie de VerificationNumeroRetrait::verifier().
+     */
+    private function refusNumeroRetrait(array $faits): string
+    {
+        return match (VerificationNumeroRetrait::motifRefus($faits)) {
+            // Le compte existe peut-être très bien : ce n'est pas ce qu'on lui
+            // reproche. On le dit, pour qu'il n'aille pas revérifier un numéro
+            // qui marche.
+            VerificationNumeroRetrait::REFUS_PAYOUT => sprintf(
+                "⚠️ Nous ne pouvons pas encore envoyer d'argent vers un numéro %s.\n"
+                . 'Indiquez un numéro Airtel Money : la collecte y sera reversée.',
+                ucfirst((string) ($faits['operateur'] ?? '')),
+            ),
+
+            VerificationNumeroRetrait::REFUS_OPERATEUR => "⚠️ Opérateur non reconnu pour ce numéro.\n"
+                . 'Indiquez un numéro Airtel Money.',
+
+            VerificationNumeroRetrait::REFUS_SANS_COMPTE => "❌ Ce numéro n'a pas de compte Mobile Money actif.\n"
+                . 'Les fonds ne pourraient pas y arriver.',
+
+            // Service injoignable, ou notre configuration incomplète. On bloque
+            // plutôt que de laisser passer : quelques minutes d'attente se
+            // rattrapent, une collecte devenue inencaissable beaucoup moins.
+            default => "⏳ Vérification indisponible pour l'instant.\n"
+                . 'Réessayez dans quelques minutes.',
+        };
     }
 
     // ── 4 — Gérer > Tontine ───────────────────────────────────────────────────
@@ -3577,12 +3991,14 @@ class BotService
     {
         $collecte = number_format((int) $cagnotte->montant_collecte, 0, ',', ' ');
         $ref      = $cagnotte->reference;
-        $sorties = $this->sortiesDe($cagnotte);
+        $sorties     = $this->sortiesDe($cagnotte);
+        $modifNumero = $this->modificationNumeroActive();
         $this->session->set($numero, 'gerer.cagnotte', array_merge($data, [
-            'menu_marchand_actif' => $sorties['marchand_actif'] ?? false,
+            'menu_marchand_actif'     => $sorties['marchand_actif'] ?? false,
+            'menu_modif_numero_actif' => $modifNumero,
         ]));
 
-        $options = $this->optionsMenuCagnotte($sorties);
+        $options = $this->optionsMenuCagnotte($sorties, $modifNumero);
 
         return <<<TXT
         💼 *{$cagnotte->titre}* · N°{$ref}
