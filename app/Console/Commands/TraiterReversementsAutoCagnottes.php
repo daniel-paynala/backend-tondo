@@ -11,6 +11,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Déclenche les reversements automatiques des cotisations ouvertes.
@@ -216,12 +217,30 @@ class TraiterReversementsAutoCagnottes extends Command
             // Sous-requête plutôt qu'un filtre en PHP : le planificateur passe
             // sur tout le parc, et poser la question collecte par collecte
             // ferait une requête par ligne.
-            ->whereNotExists(function ($q) {
-                $q->select(DB::raw(1))
-                  ->from(project_table('cagnotte_modifications').' as m')
-                  ->whereColumn('m.cagnotte_id', project_table('cagnottes').'.id')
-                  ->where('m.statut', 'en_attente');
-            })
+            //
+            // ⚠️ La clause n'est posée QUE si la table existe. Le code part
+            // toujours avant le schéma — en production le SQL se joue à la
+            // main — donc il existe une fenêtre où cette table n'est pas
+            // encore là. Sans ce contrôle, un parcours tout neuf et éteint par
+            // défaut ferait échouer CE cron à chaque passage, et plus personne
+            // ne serait reversé automatiquement : la fonctionnalité absente
+            // casserait le chemin de l'argent de tout le monde.
+            //
+            // L'écarter n'affaiblit rien. Sans table, aucune demande ne peut
+            // exister : « aucune modification en attente » est alors vrai par
+            // construction, et la clause est exactement redondante.
+            //
+            // Une question au catalogue par passage, et le cron passe une fois
+            // par jour : le coût ne se mesure pas.
+            ->when(
+                Schema::hasTable(project_table('cagnotte_modifications')),
+                fn ($r) => $r->whereNotExists(function ($q) {
+                    $q->select(DB::raw(1))
+                      ->from(project_table('cagnotte_modifications').' as m')
+                      ->whereColumn('m.cagnotte_id', project_table('cagnottes').'.id')
+                      ->where('m.statut', 'en_attente');
+                }),
+            )
             ->where(function ($q) use ($today) {
                 // Le cas habituel.
                 $q->where(function ($w) {

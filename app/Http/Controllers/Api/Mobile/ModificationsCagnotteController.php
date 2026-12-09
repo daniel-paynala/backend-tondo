@@ -49,7 +49,32 @@ class ModificationsCagnotteController extends Controller
      */
     public function index(Request $request, string $reference): JsonResponse
     {
-        $user     = $request->user();
+        $user = $request->user();
+
+        // ── L'état du dispositif se lit AVANT de toucher la table ────────────
+        //
+        // Cette route est appelée à chaque arrivée sur l'écran d'une collecte.
+        // Le code part toujours avant le schéma — en production le SQL se joue
+        // à la main — donc il existe une fenêtre où la table des demandes n'est
+        // pas encore là. Si on l'interrogeait d'abord, cette fenêtre
+        // transformerait une fonctionnalité simplement ÉTEINTE en écran en
+        // erreur pour tout le monde, organisateur ou non.
+        //
+        // On répond donc « pas possible » sans rien demander à la base : c'est
+        // la vérité quand le drapeau est à faux, et ça ne coûte pas une
+        // requête. Le drapeau et le délai viennent de `project_config`, une
+        // table qui existe depuis toujours.
+        $possible = $this->modifications->active($user->project_id);
+        $delai    = $this->modifications->delaiHeures($user->project_id);
+
+        if (! $possible) {
+            return response()->json([
+                'modification_possible' => false,
+                'delai_heures'          => $delai,
+                'modification'          => null,
+            ]);
+        }
+
         $cagnotte = $this->collecteDuGerant($request, $reference);
 
         if (! $cagnotte) {
@@ -62,8 +87,8 @@ class ModificationsCagnotteController extends Controller
             // Le drapeau voyage avec la réponse : l'app masque le bouton
             // « modifier » quand le dispositif est éteint, plutôt que de le
             // proposer et de se faire refuser.
-            'modification_possible' => $this->modifications->active($user->project_id),
-            'delai_heures'          => $this->modifications->delaiHeures($user->project_id),
+            'modification_possible' => true,
+            'delai_heures'          => $delai,
             'modification'          => $demande ? $this->serialize($demande) : null,
         ]);
     }

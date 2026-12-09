@@ -7,6 +7,7 @@ use App\Models\TondoCagnotteModification;
 use App\Models\TondoUser;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 /**
@@ -223,6 +224,22 @@ class ModificationCagnotte
      */
     public function appliquerEchues(): int
     {
+        // ⚠️ Rien à faire tant que la table n'est pas là.
+        //
+        // Cette commande passe toutes les quinze minutes, SANS regarder le
+        // drapeau du dispositif : elle doit finir les demandes déjà prises,
+        // même si on vient d'éteindre la fonctionnalité. Elle tourne donc aussi
+        // pendant la fenêtre qui sépare le déploiement du code et le jeu du SQL
+        // de production — et sans ce contrôle, elle y échouerait quatre fois
+        // par heure, en remplissant le journal d'une erreur qui n'en est pas
+        // une.
+        //
+        // Sans table, aucune demande ne peut être échue : zéro est la bonne
+        // réponse, pas un repli.
+        if (! Schema::hasTable(project_table('cagnotte_modifications'))) {
+            return 0;
+        }
+
         $echues = TondoCagnotteModification::query()
             ->where('statut', TondoCagnotteModification::STATUT_EN_ATTENTE)
             ->where('effectif_le', '<=', Carbon::now())
