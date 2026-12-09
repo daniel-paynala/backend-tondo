@@ -2,7 +2,6 @@
 
 namespace App\Console\Commands;
 
-use App\Mail\DisbursementFailedMail;
 use App\Models\TondoCagnotte;
 use App\Contracts\PushNotifier;
 use App\Services\ReversementService;
@@ -10,7 +9,6 @@ use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -447,24 +445,28 @@ class TraiterReversementsAutoCagnottes extends Command
         string $errorMessage,
     ): void {
         try {
-            $destinataires = DB::table(project_table('admins'))
-                ->where('actif', true)
-                ->pluck('email')
-                ->toArray();
-
-            if (! empty($destinataires)) {
-                Mail::to($destinataires)->send(new DisbursementFailedMail(
-                    payoutId:           $payoutId,
-                    transId:            $transId,
-                    cagnotteReference:  $cagnotte->reference,
-                    montant:            $montant,
-                    numeroBeneficiaire: $numeroE164,
-                    idempotencyKey:     $idempotencyKey,
-                    errorMessage:       $errorMessage,
-                ));
-            }
+            // ── Par Mailgun en direct, plus par la façade Mail ───────────────
+            //
+            // `MAIL_MAILER=log` en production écrivait cette alerte dans
+            // `storage/logs/laravel.log` au lieu de l'envoyer : 22 courriels
+            // avalés entre juin et août 2026, dont celui-ci. Voir
+            // {@see \App\Services\Mail\AlertesArgent}.
+            //
+            // La liste des destinataires disparaît d'ici : le service
+            // interroge les administrateurs actifs ET respecte leurs
+            // préférences de notification, ce que ce bloc ne faisait pas.
+            app(\App\Services\Mail\AlertesArgent::class)->decaissementEchoue(
+                projectId:          (string) $cagnotte->project_id,
+                cagnotteReference:  (string) $cagnotte->reference,
+                payoutId:           $payoutId,
+                transId:            $transId,
+                montant:            $montant,
+                numeroBeneficiaire: $numeroE164,
+                idempotencyKey:     $idempotencyKey,
+                errorMessage:       $errorMessage,
+            );
         } catch (\Throwable $e) {
-            Log::error('[reversements-auto] Impossible d\'envoyer DisbursementFailedMail', [
+            Log::error('[reversements-auto] Impossible d\'envoyer l\'alerte de décaissement', [
                 'mail_error' => $e->getMessage(),
             ]);
         }

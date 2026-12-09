@@ -2,8 +2,6 @@
 
 namespace App\Console\Commands;
 
-use App\Mail\DisbursementFailedMail;
-use App\Mail\RetraitImpossibleMail;
 use App\Models\TondoCagnotte;
 use App\Contracts\PushNotifier;
 use App\Services\PaynalaPaymentService;
@@ -11,7 +9,6 @@ use App\Services\TontineService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use App\Support\Registre;
 
@@ -497,30 +494,30 @@ class TraiterRetraitsTontines extends Command
         string $dateRetrait,
     ): void {
         try {
-            $destinataires = $this->destinatairesAdmins();
-
-            // Ajouter le gérant s'il a un email — il doit être informé de la situation.
+            // Le gérant reste destinataire : c'est le seul qui puisse relancer
+            // ses participants. Le service s'occupe des deux publics — les
+            // administrateurs selon leurs préférences, le gérant en direct.
+            //
+            // Par Mailgun et non par la façade `Mail` : `MAIL_MAILER=log` en
+            // production écrivait cette alerte dans un fichier au lieu de
+            // l'envoyer. Voir {@see \App\Services\Mail\AlertesArgent}.
             $gerantEmail = DB::table('users')
                 ->where('id', $cagnotte->user_id)
                 ->value('email');
-            if ($gerantEmail) {
-                $destinataires[] = $gerantEmail;
-            }
 
-            if (! empty($destinataires)) {
-                // array_unique évite les doublons si le gérant est aussi admin.
-                Mail::to(array_unique($destinataires))->send(new RetraitImpossibleMail(
-                    cagnotteReference: $cagnotte->reference,
-                    cagnotteTitre:     $cagnotte->titre,
-                    cycle:             $cycle,
-                    nombrePayes:       $nombrePayes,
-                    nombreTotal:       $nombreTotal,
-                    nonPayes:          $nonPayes,
-                    dateRetrait:       $dateRetrait,
-                ));
-            }
+            app(\App\Services\Mail\AlertesArgent::class)->retraitTontineImpossible(
+                projectId:         (string) $cagnotte->project_id,
+                cagnotteReference: (string) $cagnotte->reference,
+                cagnotteTitre:     (string) $cagnotte->titre,
+                cycle:             $cycle,
+                nombrePayes:       $nombrePayes,
+                nombreTotal:       $nombreTotal,
+                nonPayes:          $nonPayes,
+                dateRetrait:       $dateRetrait,
+                emailGerant:       $gerantEmail ? (string) $gerantEmail : null,
+            );
         } catch (\Throwable $e) {
-            Log::error('[tontines:retrait] Impossible d\'envoyer RetraitImpossibleMail', ['error' => $e->getMessage()]);
+            Log::error('[tontines:retrait] Impossible d\'envoyer l\'alerte de retrait suspendu', ['error' => $e->getMessage()]);
         }
     }
 
@@ -548,33 +545,22 @@ class TraiterRetraitsTontines extends Command
         string $errorMessage,
     ): void {
         try {
-            $destinataires = $this->destinatairesAdmins();
-            if (! empty($destinataires)) {
-                Mail::to($destinataires)->send(new DisbursementFailedMail(
-                    payoutId:           $payoutId,
-                    transId:            $transId,
-                    cagnotteReference:  $cagnotte->reference,
-                    montant:            $montant,
-                    numeroBeneficiaire: $numeroE164,
-                    idempotencyKey:     $idempotencyKey,
-                    errorMessage:       $errorMessage,
-                ));
-            }
+            // Même chemin que dans `TraiterReversementsAutoCagnottes` : une
+            // seule définition du message, pour que les deux alertes de
+            // décaissement ne divergent jamais.
+            app(\App\Services\Mail\AlertesArgent::class)->decaissementEchoue(
+                projectId:          (string) $cagnotte->project_id,
+                cagnotteReference:  (string) $cagnotte->reference,
+                payoutId:           $payoutId,
+                transId:            $transId,
+                montant:            $montant,
+                numeroBeneficiaire: $numeroE164,
+                idempotencyKey:     $idempotencyKey,
+                errorMessage:       $errorMessage,
+            );
         } catch (\Throwable $e) {
-            Log::error('[tontines:retrait] Impossible d\'envoyer DisbursementFailedMail', ['error' => $e->getMessage()]);
+            Log::error('[tontines:retrait] Impossible d\'envoyer l\'alerte de décaissement', ['error' => $e->getMessage()]);
         }
     }
 
-    /**
-     * Retourne la liste des emails des admins actifs pour les alertes.
-     *
-     * @return string[] Tableau d'adresses email.
-     */
-    private function destinatairesAdmins(): array
-    {
-        return DB::table(project_table('admins'))
-            ->where('actif', true)
-            ->pluck('email')
-            ->toArray();
-    }
 }
