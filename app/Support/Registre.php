@@ -349,7 +349,17 @@ final class Registre
         ],
         'mail.default' => [
             'interdit' => 'log',
-            'raison'   => 'Les alertes des crons seraient écrites dans un fichier au lieu d\'être envoyées.',
+            // Formulation corrigée le 2026-12-09. Elle disait « les alertes des
+            // crons seraient écrites dans un fichier » : c'était vrai, et c'est
+            // précisément ce qui s'est produit — 22 courriels avalés en
+            // production. Depuis que ces alertes passent par
+            // {@see \App\Services\Mail\AlertesArgent}, elles ne sont plus
+            // concernées, et laisser l'ancienne phrase ferait crier l'audit
+            // pour un danger qui n'existe plus. Un contrôle qui se trompe une
+            // fois de trop finit ignoré, y compris le jour où il a raison.
+            'raison'   => 'Tout usage de la façade Mail serait écrit dans un fichier. '
+                . 'Les alertes d\'argent n\'en dépendent plus (elles passent par Mailgun en direct), '
+                . 'mais un nouvel envoi par Mail:: serait perdu en silence.',
         ],
     ];
 
