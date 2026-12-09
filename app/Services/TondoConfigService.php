@@ -158,10 +158,10 @@ class TondoConfigService
                     return [
                         'operateur'      => $cfg->operateur,      // Ex : 'airtel'.
                         'operateur_logo' => $cfg->logo,           // URL du logo (pour l'UI).
-                        // Le pays vient avec, parce que les capacités se
-                        // règlent sur le COUPLE opérateur/pays : sans lui,
-                        // `CapacitesOperateur::pour()` ne sait rien dire et
-                        // répond « aucune capacité ».
+                        // Le pays vient avec : les règles par opérateur se
+                        // tranchent sur le COUPLE opérateur/pays, jamais sur
+                        // l'opérateur seul — un même nom ne veut pas dire les
+                        // mêmes moyens d'un pays à l'autre.
                         'pays'           => $cfg->pays,
                     ];
                 }

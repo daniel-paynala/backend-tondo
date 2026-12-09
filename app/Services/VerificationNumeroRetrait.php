@@ -50,12 +50,23 @@ class VerificationNumeroRetrait
         // collecte deviendrait inencaissable, et le numéro est immuable dès
         // qu'elle est active (RÈGLE 3) — donc irrattrapable.
         //
-        // La réponse vient des capacités du couple opérateur/pays, pas d'une
-        // liste d'opérateurs écrite ici : le jour où le décaissement Moov
-        // existe, il suffira de basculer `payout` en configuration. Un couple
-        // inconnu, ou dont les capacités ne sont pas renseignées, vaut « non »
-        // — une exigence oubliée doit valoir non.
-        $payoutOk = app(CapacitesOperateur::class)->a($projectId, $operateur, $pays, 'payout');
+        // La réponse est directe : Airtel est le SEUL opérateur pour lequel
+        // nous disposions d'une API de décaissement. Moov n'en a pas — d'où le
+        // refus, qui n'est pas un jugement sur le compte du destinataire mais
+        // un aveu sur nos moyens.
+        //
+        // ⚠️ Sur la branche `develop`, cette même question passe par le
+        // registre des capacités (`App\Services\CapacitesOperateur`), qui
+        // permet de basculer un opérateur depuis la configuration sans toucher
+        // au code. Ce registre est du travail d'octobre, délibérément absent de
+        // cette branche destinée à la production. La règle produit est
+        // IDENTIQUE ; seul le mécanisme diffère. Le jour où le registre arrive
+        // en production, remplacer cette ligne par l'appel aux capacités.
+        //
+        // `detectOperateur()` ne retient que les lignes de configuration
+        // ACTIVES : un opérateur éteint au dashboard ressort donc « inconnu »
+        // et tombe du bon côté sans contrôle supplémentaire.
+        $payoutOk = $operateur === self::OPERATEUR_DECAISSEUR;
 
         if ($operateur !== 'airtel') {
             // Moov ne propose pas de KYC, et un opérateur inconnu n'a rien à
