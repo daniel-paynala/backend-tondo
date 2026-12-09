@@ -231,7 +231,18 @@ return [
     ],
 
     // URL du dashboard admin (pour les liens dans les e-mails d'invitation).
-    'admin_dashboard_url' => env('ADMIN_DASHBOARD_URL', 'https://api.tonji.ga'),
+    // Lien du dashboard admin, utilisé par les boutons des e-mails sortants.
+    //
+    // SANS DÉFAUT, volontairement. Il valait auparavant l'URL de l'API, et
+    // l'invitation d'un administrateur partait donc avec un bouton « Se
+    // connecter » qui menait à du JSON — un lien plausible et faux, le pire
+    // genre. Vide, le gabarit {@see \App\Services\Mail\EmailLayout::render()}
+    // omet simplement le bouton : l'invitation garde ses identifiants, elle
+    // perd seulement le raccourci.
+    //
+    // L'absence est signalée par `Registre::REGLAGES_SUSPECTS` (`vide_aussi`),
+    // donc `tonji:sante` et `tonji:audit` la montrent au lieu de la taire.
+    'admin_dashboard_url' => env('ADMIN_DASHBOARD_URL'),
 
     /*
      * Portail de suivi des marchands, cité en dernière ligne du message de

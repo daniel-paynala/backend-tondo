@@ -181,10 +181,18 @@ class AuditCommand extends Command
         }
 
         foreach (Registre::REGLAGES_SUSPECTS as $cle => $regle) {
-            if (config($cle) === $regle['interdit']) {
+            $valeur = config($cle);
+            // Même règle que dans {@see \App\Support\Sante} : le vide est une
+            // forme du défaut quand le registre le dit.
+            $vide   = ($regle['vide_aussi'] ?? false) && blank($valeur);
+
+            if ($valeur === $regle['interdit'] || $vide) {
                 // En production c'est une anomalie ; ailleurs, un simple rappel.
                 $niveau = app()->environment('production') ? 'anomalie' : 'avertissement';
-                $this->ajouter($niveau, 'réglages', "{$cle} vaut « {$regle['interdit']} ». {$regle['raison']}");
+                $constat = $vide
+                    ? "{$cle} n'est pas renseigné. {$regle['raison']}"
+                    : "{$cle} vaut « {$regle['interdit']} ». {$regle['raison']}";
+                $this->ajouter($niveau, 'réglages', $constat);
             }
         }
 

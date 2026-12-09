@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Support\Registre;
+use App\Support\Sante;
 use Illuminate\Console\Scheduling\Schedule;
 use Tests\TestCase;
 
@@ -68,5 +69,56 @@ class AuditIntegriteTest extends TestCase
             array_values(array_diff(array_keys(Registre::TACHES), $planifiees)),
             'Des tâches déclarées ne sont plus planifiées.',
         );
+    }
+
+    /**
+     * Le lien du dashboard admin : vide est aussi faux que faux.
+     *
+     * Le défaut fabriqué (`https://api.tonji.ga`) a été retiré de la
+     * configuration : il envoyait les invitations d'administrateur vers un
+     * bouton qui ouvrait du JSON. Mais une correction qui se contente de vider
+     * le réglage éteindrait le contrôle qui le surveillait — le registre porte
+     * donc `vide_aussi`, et ce test interdit que les deux formes du défaut
+     * redeviennent silencieuses.
+     */
+    public function test_le_lien_du_dashboard_est_signale_vide_comme_errone(): void
+    {
+        // `reglages()` est privée : elle ne lit que la configuration, aucune
+        // base, donc on l'exerce directement plutôt que de faire tourner la
+        // sonde entière pour une section.
+        $sonde   = (new \ReflectionClass(Sante::class))->newInstanceWithoutConstructor();
+        $methode = new \ReflectionMethod(Sante::class, 'reglages');
+
+        $section = function () use ($sonde, $methode): array {
+            foreach ($methode->invoke($sonde) as $s) {
+                if ($s['cle'] === 'reglages_suspects') {
+                    return $s;
+                }
+            }
+
+            $this->fail('La section « reglages_suspects » a disparu de la sonde.');
+        };
+
+        $cas = [
+            'absent'        => null,
+            'chaîne vide'   => '',
+            'URL de l\'API' => 'https://api.tonji.ga',
+        ];
+
+        foreach ($cas as $libelle => $valeur) {
+            config(['services.admin_dashboard_url' => $valeur]);
+            $vu = $section();
+
+            $this->assertSame(
+                Sante::ALERTE, $vu['etat'],
+                "Réglage {$libelle} : la sonde devrait alerter, elle dit « {$vu['etat']} ».",
+            );
+            $this->assertStringContainsString('admin_dashboard_url', $vu['detail']);
+        }
+
+        // Et une valeur plausible redevient silencieuse : un contrôle qui crie
+        // toujours ne vaut pas mieux qu'un contrôle qui se taît toujours.
+        config(['services.admin_dashboard_url' => 'https://dashboard.example/']);
+        $this->assertSame(Sante::OK, $section()['etat']);
     }
 }

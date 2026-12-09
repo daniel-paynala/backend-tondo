@@ -338,7 +338,14 @@ final class Registre
     public const REGLAGES_SUSPECTS = [
         'services.admin_dashboard_url' => [
             'interdit' => 'https://api.tonji.ga',
-            'raison'   => 'Le lien des e-mails d\'invitation mènerait à l\'API et non au dashboard.',
+            // Le VIDE compte aussi. Le défaut fabriqué a été retiré de
+            // `config/services.php` : il valait l'URL de l'API, et une
+            // invitation partait donc avec un bouton qui menait à du JSON.
+            // Sans ce drapeau, la correction aurait éteint son propre
+            // détecteur — le réglage serait redevenu invisible au lieu d'être
+            // vu autrement, ce qui est le pire des deux états.
+            'vide_aussi' => true,
+            'raison'   => 'Le bouton des e-mails d\'invitation mènerait à l\'API, ou manquerait.',
         ],
         'mail.default' => [
             'interdit' => 'log',

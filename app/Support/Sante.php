@@ -209,8 +209,15 @@ final class Sante
 
         $dangereux = [];
         foreach (Registre::REGLAGES_SUSPECTS as $cle => $regle) {
-            if (config($cle) === $regle['interdit']) {
-                $dangereux[] = "{$cle} vaut « {$regle['interdit']} » — {$regle['raison']}";
+            $valeur = config($cle);
+            // Deux formes du même défaut : la mauvaise valeur, et l'absence de
+            // valeur quand le registre dit que l'absence est tout aussi fausse.
+            $vide   = ($regle['vide_aussi'] ?? false) && blank($valeur);
+
+            if ($valeur === $regle['interdit'] || $vide) {
+                $dangereux[] = $vide
+                    ? "{$cle} n'est pas renseigné — {$regle['raison']}"
+                    : "{$cle} vaut « {$regle['interdit']} » — {$regle['raison']}";
             }
         }
 
